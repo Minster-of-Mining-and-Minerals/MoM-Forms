@@ -11,8 +11,8 @@ import { downloadProtected, fetchProtected } from "@/utils/authDownload";
 
 const TYPES = ["application/pdf", "image/jpeg", "image/png"];
 
-/** One document, read with the sign-in token and shown on the page. */
-function FileContent({ file }: { file: UploadedFile }) {
+/** One document, read with the sign-in token and shown on the page. `narrow`: without the PDF reader's side list, pages as wide as the box. */
+export function FileContent({ file, narrow }: { file: UploadedFile; narrow?: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const canShow = TYPES.includes(file.mime_type);
@@ -37,7 +37,7 @@ function FileContent({ file }: { file: UploadedFile }) {
   if (!canShow) return <p className="text-sm text-slate-600">This file can&apos;t be shown here. Download it to open it.</p>;
   if (error) return <p role="alert" className="text-sm font-medium text-red-600">{error}</p>;
   if (!url) return <Loader2 className="h-6 w-6 animate-spin text-slate-400" aria-label="Loading" />;
-  if (file.mime_type === "application/pdf") return <iframe src={url} title={file.original_name} className="h-full w-full border-0 bg-white" />;
+  if (file.mime_type === "application/pdf") return <iframe src={narrow ? `${url}#navpanes=0&view=FitH` : url} title={file.original_name} className="h-full w-full border-0 bg-white" />;
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={url} alt={file.original_name} className="max-h-full max-w-full object-contain" />;
 }

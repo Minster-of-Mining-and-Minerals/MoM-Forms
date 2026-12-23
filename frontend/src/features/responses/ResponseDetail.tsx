@@ -2,9 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { toast } from "sonner";
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, ImageIcon } from "lucide-react";
+import { useParams } from "next/navigation";
+import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Loading01 from "@/features/template/component/Loading/Loading01";
 import { useBreadcrumbTitleEffect } from "@/hooks/useBreadcrumbTitleEffect";
@@ -12,14 +11,11 @@ import { useGetSubmissionQuery } from "@/redux/api/submissionApi";
 import { FormFilesApi, FormFilesContext, FormRenderer } from "@/features/forms/component/FormRenderer";
 import { Language } from "@/features/forms/component/formLogic";
 import { formatDateTime } from "@/utils/date";
-import { downloadProtected } from "@/utils/authDownload";
 import FileViewer from "./FileViewer";
-
-const sizeText = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+import ResponseDocuments from "./ResponseDocuments";
 
 export default function ResponseDetail() {
   const { submissionId } = useParams<{ submissionId: string }>();
-  const router = useRouter();
   const { data: s, isLoading, isError } = useGetSubmissionQuery(submissionId, { skip: !submissionId });
   useBreadcrumbTitleEffect(s?.reference_no, submissionId);
   const [language, setLanguage] = useState<Language>("en");
@@ -37,7 +33,6 @@ export default function ResponseDetail() {
   if (isError || !s) return <p className="p-8 text-center text-red-600">Response not found.</p>;
 
   const back = `/responses?form=${s.form_id}`;
-  const go = (id: string | null) => id && router.push(`/responses/${id}`);
 
   return (
     <div className="space-y-4">
@@ -54,57 +49,56 @@ export default function ResponseDetail() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <select aria-label="Show in language" className="h-9 rounded-md border bg-white px-2 text-sm" value={language} onChange={(e) => setLanguage(e.target.value as Language)}>
+          <select aria-label="Show in language" className="h-10 rounded-md border bg-white px-2 text-sm" value={language} onChange={(e) => setLanguage(e.target.value as Language)}>
             <option value="en">English</option>
             <option value="am">አማርኛ</option>
           </select>
-          <Button variant="outline" size="icon" aria-label="Newer response" title="Newer" disabled={!s.newer_id} onClick={() => go(s.newer_id)}>
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <Button variant="outline" size="icon" aria-label="Older response" title="Older" disabled={!s.older_id} onClick={() => go(s.older_id)}>
-            <ChevronRight className="h-4 w-4" />
-          </Button>
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
+      {/* Wide screens: the documents stay open beside the answers. Smaller ones: a short list above them. */}
+      <div className={s.files.length ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]" : ""}>
         <div className="min-w-0">
           <FormFilesContext.Provider value={filesApi}>
             <FormRenderer definition={s.version.definition} answers={s.answers} language={language} readOnly />
           </FormFilesContext.Provider>
         </div>
-        <aside className="space-y-3">
-          <section className="rounded-xl border border-slate-200 bg-white p-4">
-            <h2 className="mb-2 font-semibold text-slate-900">Documents ({s.files.length})</h2>
-            {s.files.length === 0 ? (
-              <p className="text-sm text-slate-500">No files.</p>
-            ) : (
-              <ul className="space-y-2">
-                {s.files.map((f) => (
-                  <li key={f.file_id} className="flex items-center gap-2 text-sm">
-                    {f.kind === "image" ? <ImageIcon className="h-4 w-4 shrink-0 text-slate-500" /> : <FileText className="h-4 w-4 shrink-0 text-slate-500" />}
-                    <button type="button" className="min-w-0 flex-1 truncate text-left text-primary hover:underline" title={f.original_name} onClick={() => filesApi.open?.(f.file_id)}>
-                      {f.original_name}
-                    </button>
-                    <span className="shrink-0 text-xs text-slate-500">{sizeText(f.size_bytes)}</span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 shrink-0"
-                      aria-label={`Download ${f.original_name}`}
-                      onClick={() => downloadProtected(`/submissions/files/${f.file_id}?download=1`, f.original_name).catch((e) => toast.error(e?.message || "Could not download."))}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </aside>
+        {s.files.length > 0 && <ResponseDocuments key={s.submission_id} files={s.files} definition={s.version.definition} language={language} onFullScreen={setViewing} />}
       </div>
+
+      <nav aria-label="Move between responses" className="sticky bottom-3 z-20 grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-[0_-2px_16px_rgba(5,43,64,0.16)] sm:gap-4 sm:px-3">
+        <Neighbour side="previous" to={s.previous} />
+        <p className="whitespace-nowrap text-center text-sm text-slate-600">
+          <strong className="text-primary">{s.position}</strong> of {s.total}
+          <span className="hidden sm:inline"> responses</span>
+        </p>
+        <Neighbour side="next" to={s.next} />
+      </nav>
 
       {viewing && <FileViewer submissionId={s.submission_id} fileId={viewing} onClose={() => setViewing(null)} />}
     </div>
+  );
+}
+
+/** The button to the response before or after this one, with that person's name. */
+function Neighbour({ side, to }: { side: "previous" | "next"; to: { submission_id: string; name: string } | null }) {
+  const next = side === "next";
+  const Icon = next ? ChevronRight : ChevronLeft;
+  const place = next ? "justify-self-end text-right" : "justify-self-start text-left";
+  if (!to) return <p className={`px-3 text-sm text-slate-500 ${place}`}>{next ? "This is the last one" : "This is the newest one"}</p>;
+  return (
+    <Link
+      href={`/responses/${to.submission_id}`}
+      title={to.name}
+      className={`flex min-h-12 min-w-0 max-w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${place} ${
+        next ? "flex-row-reverse border-golden-bright bg-golden-bright hover:bg-golden-bright/85" : "border-slate-300 bg-white hover:bg-slate-50"
+      }`}
+    >
+      <Icon className="h-5 w-5 shrink-0" aria-hidden />
+      <span className="min-w-0 leading-tight">
+        <span className="block text-xs">{next ? "Next" : "Previous"}</span>
+        <span className="block max-w-[16rem] truncate text-sm font-semibold">{to.name}</span>
+      </span>
+    </Link>
   );
 }

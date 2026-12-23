@@ -8,6 +8,7 @@ const { Op, literal } = require("sequelize");
 const { validate: isUuid } = require("uuid");
 const { sequelize, Form, FormVersion, Submission, SubmissionFile } = require("../../models");
 const { allFields, questionText } = require("../../utils/formDefinition");
+const { respondentName } = require("../../utils/respondentName");
 const { likeContains } = require("../../utils/search");
 const { direction } = require("../../utils/sortOrder");
 const { servedType } = require("../../utils/fileContent");
@@ -86,21 +87,24 @@ const whereOf = (formId, q, questions) => {
   return { [Op.and]: conds };
 };
 
+/** The id decides between responses sent at the same moment, so pages and Previous / Next never skip one. */
+const NEWEST_FIRST = [["submitted_at", "DESC"], ["submission_id", "DESC"]];
+
 /** ORDER BY: submitted (default newest first), reference, or an answer (sort=a.<key>). */
 const orderOf = (q, questions) => {
   const dir = direction(q.order);
   const sort = typeof q.sort === "string" ? q.sort : "";
   if (sort === "reference_no") return [["reference_no", dir]];
-  if (sort === "submitted_at") return [["submitted_at", dir]];
+  if (sort === "submitted_at") return [["submitted_at", dir], ["submission_id", dir]];
   if (sort.startsWith("a.")) {
     const f = questions.find((x) => x.key === sort.slice(2));
     if (f && f.type !== "file" && f.type !== "checkboxes") {
       const value = `("Submission"."answers"->>${sequelize.escape(f.key)})`;
       const expr = f.type === "number" ? `${value}::numeric` : `lower(${value})`;
-      return [[literal(expr), dir], ["submitted_at", "DESC"]];
+      return [[literal(expr), dir], ...NEWEST_FIRST];
     }
   }
-  return [["submitted_at", "DESC"]];
+  return NEWEST_FIRST;
 };
 
 const loadForm = async (formId) => {
@@ -124,6 +128,7 @@ const listSubmissions = async (req, res) => {
       limit,
       offset: (page - 1) * limit,
     });
+    const [all, last_at] = await Promise.all([Submission.count({ where: { form_id: form.form_id } }), Submission.max("submitted_at", { where: { form_id: form.form_id } })]);
     return res.status(200).json({
       success: true,
       data: {
@@ -132,8 +137,9 @@ const listSubmissions = async (req, res) => {
         currentPage: page,
         limit,
         results: rows,
-        questions: questions.map((f) => ({ key: f.key, type: f.type, label: f.label, label_am: f.label_am, options: f.options })),
-        totals: { all: await Submission.count({ where: { form_id: form.form_id } }) },
+        questions: questions.map((f) => ({ key: f.key, type: f.type, label: f.label, label_am: f.label_am, options: f.options, unit: f.unit, show_if: f.show_if })),
+        // All the form's responses, whatever the filters
+        totals: { all, last_at },
       },
     });
   } catch (error) {
@@ -153,14 +159,27 @@ const getSubmission = async (req, res) => {
       ],
     });
     if (!s) return fail(res, 404, "Response not found.");
-    // Next / previous in the default order, for quick reading
-    const [prev, next] = await Promise.all([
-      Submission.findOne({ where: { form_id: s.form_id, submitted_at: { [Op.gt]: s.submitted_at } }, order: [["submitted_at", "ASC"]], attributes: ["submission_id"] }),
-      Submission.findOne({ where: { form_id: s.form_id, submitted_at: { [Op.lt]: s.submitted_at } }, order: [["submitted_at", "DESC"]], attributes: ["submission_id"] }),
+    // The responses before and after this one in the table's default order (newest first), for quick reading
+    // Compared inside the database: it keeps microseconds, a JavaScript date does not
+    const beside = (sign) => ({
+      [Op.and]: [
+        { form_id: s.form_id },
+        literal(`("Submission"."submitted_at", "Submission"."submission_id") ${sign} (SELECT t.submitted_at, t.submission_id FROM submissions t WHERE t.submission_id = ${sequelize.escape(s.submission_id)})`),
+      ],
+    });
+    const newer = beside(">");
+    const older = beside("<");
+    const attributes = ["submission_id", "reference_no", "answers"];
+    const [previous, next, before, total] = await Promise.all([
+      Submission.findOne({ where: newer, order: [["submitted_at", "ASC"], ["submission_id", "ASC"]], attributes }),
+      Submission.findOne({ where: older, order: NEWEST_FIRST, attributes }),
+      Submission.count({ where: newer }),
+      Submission.count({ where: { form_id: s.form_id } }),
     ]);
+    const short = (r) => r && { submission_id: r.submission_id, name: respondentName(s.version.definition, r.answers) || r.reference_no };
     const { ip, user_agent, client_key, search_text, unique_value, ...rest } = s.toJSON();
     void client_key; void search_text; void unique_value;
-    return res.status(200).json({ success: true, data: { ...rest, ip, user_agent, newer_id: prev?.submission_id || null, older_id: next?.submission_id || null } });
+    return res.status(200).json({ success: true, data: { ...rest, ip, user_agent, previous: short(previous), next: short(next), position: before + 1, total } });
   } catch (error) {
     return handleError(res, error, "Failed to fetch the response.");
   }

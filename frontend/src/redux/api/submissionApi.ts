@@ -1,5 +1,5 @@
 import { baseApi } from "../baseApi";
-import type { ChoiceOption, FieldType, FormDefinition, UploadedFile } from "../types/form";
+import type { ChoiceOption, FieldType, FormDefinition, ShowIf, UploadedFile } from "../types/form";
 
 export interface SubmissionQuestion {
   key: string;
@@ -7,6 +7,8 @@ export interface SubmissionQuestion {
   label: string;
   label_am?: string | null;
   options?: ChoiceOption[];
+  unit?: string | null;
+  show_if?: ShowIf;
 }
 
 export interface SubmissionRow {
@@ -25,7 +27,8 @@ export interface SubmissionList {
   limit: number;
   results: SubmissionRow[];
   questions: SubmissionQuestion[];
-  totals: { all: number };
+  /** All the form's responses, whatever the filters */
+  totals: { all: number; last_at: string | null };
 }
 
 export interface SubmissionDetail extends SubmissionRow {
@@ -36,8 +39,12 @@ export interface SubmissionDetail extends SubmissionRow {
   version: { version_id: string; version_number: number; definition: FormDefinition };
   form: { form_id: string; name: string; name_am: string | null; slug: string };
   files: (UploadedFile & { created_at: string })[];
-  newer_id: string | null;
-  older_id: string | null;
+  /** The responses before and after this one, newest first */
+  previous: { submission_id: string; name: string } | null;
+  next: { submission_id: string; name: string } | null;
+  /** 3 of 37 */
+  position: number;
+  total: number;
 }
 
 /** form_id, page, limit, search, from, to, sort, order, and a.<key> answer filters */
