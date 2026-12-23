@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { notFound } from "next/navigation";
-import { CalendarClock, CheckCircle2, Copy, Loader2, Lock, Send } from "lucide-react";
+import { CalendarClock, CheckCircle2, Loader2, Lock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PublicForm, UploadedFile } from "@/redux/types/form";
 import { FormFilesApi, FormFilesContext, FormRenderer } from "@/features/forms/component/FormRenderer";
@@ -28,11 +28,7 @@ const T = {
   sending: { en: "Sending…", am: "በመላክ ላይ…" },
   fix: { en: "Please correct the answers marked in red.", am: "በቀይ የተመለከቱትን መልሶች ያስተካክሉ።" },
   uploading: { en: "Wait until the files have finished uploading.", am: "ፋይሎቹ ተልከው እስኪጨርሱ ይጠብቁ።" },
-  done: { en: "Your answers were received", am: "መልሶችዎ ደርሰዋል" },
-  reference: { en: "Your reference number", am: "የመለያ ቁጥርዎ" },
-  keep: { en: "Write it down or take a screenshot. You may be asked for it.", am: "ይጻፉት ወይም ፎቶ ያንሱት። ሊጠየቁበት ይችላሉ።" },
-  copied: { en: "Copied", am: "ተቀድቷል" },
-  copy: { en: "Copy", am: "ቅዳ" },
+  done: { en: "Thank you for your submission.", am: "ስለላኩልን እናመሰግናለን።" },
   saved: { en: "Your answers are kept on this phone until you send them.", am: "መልሶችዎ እስኪልኩ ድረስ በዚህ ስልክ ይቀመጣሉ።" },
 } as const;
 
@@ -85,8 +81,7 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
   const [message, setMessage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [uploads, setUploads] = useState(0);
-  const [done, setDone] = useState<{ reference_no: string; success_message: string | null; success_message_am: string | null } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [done, setDone] = useState<{ success_message: string | null; success_message_am: string | null } | null>(null);
   const website = useRef<HTMLInputElement>(null);
 
   // Language: remembered on this device
@@ -241,17 +236,6 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
     }
   };
 
-  const copyRef = async () => {
-    if (!done) return;
-    try {
-      await navigator.clipboard.writeText(done.reference_no);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* select it by hand */
-    }
-  };
-
   /* ---------------- layout ---------------- */
   const header = (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-primary text-white">
@@ -329,20 +313,13 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
   );
 
   if (done) {
-    const ok = pickText(done.success_message, done.success_message_am, language);
     return shell(
-      <div className="rounded-xl border border-green-200 bg-white p-6 text-center">
+      <div role="status" className="rounded-xl border border-green-200 bg-white px-6 py-12 text-center">
         <CheckCircle2 className="mx-auto h-14 w-14 text-green-600" aria-hidden />
-        <h1 className="mt-3 text-2xl font-bold text-slate-900">{say("done")}</h1>
-        {ok && <p lang={language} className="mt-2 text-[15px] text-slate-700">{ok}</p>}
-        <div className="mx-auto mt-5 max-w-xs rounded-xl border-2 border-dashed border-primary/40 bg-primary/5 px-4 py-4">
-          <p className="text-sm text-slate-600">{say("reference")}</p>
-          <p className="mt-1 select-all font-mono text-3xl font-bold tracking-wider text-primary">{done.reference_no}</p>
-          <Button variant="outline" size="sm" className="mt-3 gap-1" onClick={copyRef}>
-            <Copy className="h-3.5 w-3.5" /> {copied ? say("copied") : say("copy")}
-          </Button>
-        </div>
-        <p className="mt-4 text-sm text-slate-500">{say("keep")}</p>
+        {/* The form's own "After sending" text, when it has one */}
+        <h1 lang={language} className="mt-4 whitespace-pre-line text-2xl font-bold text-slate-900">
+          {pickText(done.success_message, done.success_message_am, language) || say("done")}
+        </h1>
       </div>,
     );
   }

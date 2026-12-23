@@ -307,7 +307,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
           {field("name_am", "ስም (አማርኛ)", { am: true })}
           {field("description", "Introduction (English)", { long: true })}
           {field("description_am", "መግቢያ (አማርኛ)", { am: true, long: true })}
-          {field("success_message", "After sending (English)", { long: true, placeholder: "Thank you. Your answers were received." })}
+          {field("success_message", "After sending (English)", { long: true, placeholder: "Thank you for your submission." })}
           {field("success_message_am", "ከተላከ በኋላ (አማርኛ)", { am: true, long: true })}
           {field("code", "Code")}
         </div>
