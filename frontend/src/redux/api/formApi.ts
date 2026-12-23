@@ -1,5 +1,5 @@
 import { baseApi } from "../baseApi";
-import { FormDefinition, FormDetail, FormListItem, FormSettings, FormVersionFull } from "../types/form";
+import { DailyCount, FormDefinition, FormDetail, FormListItem, FormSettings, FormVersionFull } from "../types/form";
 
 const formTags = (id: string) => [{ type: "Form" as const, id }, "Form" as const];
 
@@ -15,6 +15,13 @@ export const formApi = baseApi.injectEndpoints({
     getFormById: builder.query<FormDetail, string>({
       query: (id) => `/forms/${id}`,
       transformResponse: (response: any): FormDetail => response.data,
+      providesTags: (_r, _e, id) => [{ type: "Form", id }],
+    }),
+
+    /** Responses on each of 14 days; empty when the form has none. */
+    getDailyResponses: builder.query<DailyCount[], string>({
+      query: (id) => `/forms/${id}/daily`,
+      transformResponse: (response: any): DailyCount[] => response.data ?? [],
       providesTags: (_r, _e, id) => [{ type: "Form", id }],
     }),
 
@@ -72,6 +79,7 @@ export const {
   useGetFormsQuery,
   useGetFormByIdQuery,
   useGetFormVersionQuery,
+  useGetDailyResponsesQuery,
   useCreateFormMutation,
   useUpdateFormMutation,
   useDeleteFormMutation,

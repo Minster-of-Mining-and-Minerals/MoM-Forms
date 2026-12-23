@@ -98,6 +98,8 @@ export interface FormSettings {
   description_am: string | null;
   is_active: boolean;
   accepting: boolean;
+  /** The public page counts down to the opening or closing time */
+  show_countdown: boolean;
   opens_at: string | null;
   closes_at: string | null;
   unique_field_key: string | null;
@@ -116,6 +118,12 @@ export interface FormListItem extends FormSettings {
   draft: { version_id: string; version_number: number; updated_at: string; summary: DefinitionSummary } | null;
 }
 
+/** Responses on one day ("YYYY-MM-DD", Ethiopia time) */
+export interface DailyCount {
+  day: string;
+  count: number;
+}
+
 export interface FormDetail extends Omit<FormListItem, "published" | "draft"> {
   published: FormVersionFull | null;
   draft: FormVersionFull | null;
@@ -132,6 +140,7 @@ export interface PublicForm {
   description_am: string | null;
   opens_at: string | null;
   closes_at: string | null;
+  show_countdown: boolean;
   state: FormState;
   server_time: string;
   version_id: string;

@@ -71,6 +71,7 @@ const getPublicForm = async (req, res) => {
         description_am: form.description_am,
         opens_at: form.opens_at,
         closes_at: form.closes_at,
+        show_countdown: form.show_countdown,
         state,
         server_time: new Date().toISOString(),
         version_id: version.version_id,

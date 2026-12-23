@@ -8,9 +8,10 @@ const { authorize } = require("../../middlewares/authMiddleware");
  * /api/forms (admin)
  *   GET    /                         forms with current + draft version summary
  *   GET    /:id                      form, version list, current and draft definitions
+ *   GET    /:id/daily                responses on each of the last 14 days
  *   GET    /:id/versions/:versionId  one version with its definition
  *   POST   /                         new form (empty draft v1)
- *   PUT    /:id                      name, texts, dates, accepting, duplicate rule, is_active
+ *   PUT    /:id                      name, texts, dates, countdown, accepting, duplicate rule, is_active
  *   DELETE /:id                      delete a form with no responses
  *   POST   /:id/draft                start a draft from the current version
  *   PUT    /:id/draft                save the draft { definition, change_note }
@@ -38,6 +39,7 @@ const formFields = {
   opens_at: Joi.date().iso().allow(null),
   closes_at: Joi.date().iso().allow(null),
   accepting: Joi.boolean(),
+  show_countdown: Joi.boolean(),
   unique_field_key: Joi.string().pattern(/^[a-z][a-z0-9_]{0,59}$/).allow("", null),
 };
 const createFormSchema = Joi.object({ ...formFields, name: formFields.name.required().messages({ "any.required": "Form name is required." }) });
@@ -48,6 +50,7 @@ const publishSchema = Joi.object({ change_note: Joi.string().trim().max(2000).al
 
 router.get("/", authorize("forms", "read"), c.getForms);
 router.get("/:id", authorize("forms", "read"), c.getFormById);
+router.get("/:id/daily", authorize("forms", "read"), c.getDailyResponses);
 router.get("/:id/versions/:versionId", authorize("forms", "read"), c.getFormVersion);
 router.post("/", authorize("forms", "create"), validate(createFormSchema), c.createForm);
 router.put("/:id", authorize("forms", "update"), validate(updateFormSchema), c.updateForm);

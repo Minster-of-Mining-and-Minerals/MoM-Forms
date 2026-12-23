@@ -223,6 +223,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
       description_am: form.description_am ?? "",
       opens_at: toLocalInput(form.opens_at),
       closes_at: toLocalInput(form.closes_at),
+      show_countdown: form.show_countdown,
       unique_field_key: form.unique_field_key ?? "",
       success_message: form.success_message ?? "",
       success_message_am: form.success_message_am ?? "",
@@ -231,7 +232,8 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
   );
   const [v, setV] = useState(initial);
   useEffect(() => setV(initial), [initial]);
-  const set = (k: keyof typeof v, value: string) => setV((cur) => ({ ...cur, [k]: value }));
+  type TextKey = Exclude<keyof typeof v, "show_countdown">;
+  const set = (k: TextKey, value: string) => setV((cur) => ({ ...cur, [k]: value }));
   const changed = JSON.stringify(v) !== JSON.stringify(initial);
 
   // Questions that can be the "one response per …" rule
@@ -250,6 +252,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
         description_am: v.description_am.trim() || null,
         opens_at: fromLocalInput(v.opens_at),
         closes_at: fromLocalInput(v.closes_at),
+        show_countdown: v.show_countdown,
         unique_field_key: v.unique_field_key || null,
         success_message: v.success_message.trim() || null,
         success_message_am: v.success_message_am.trim() || null,
@@ -260,7 +263,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
     }
   };
 
-  const field = (k: keyof typeof v, label: string, opts: { am?: boolean; long?: boolean; placeholder?: string } = {}) => (
+  const field = (k: TextKey, label: string, opts: { am?: boolean; long?: boolean; placeholder?: string } = {}) => (
     <div className="space-y-1.5">
       <Label htmlFor={`fs-${k}`}>{label}</Label>
       {opts.long ? (
@@ -286,6 +289,26 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
           </div>
         </div>
         <p className="text-xs text-slate-500">Leave a box empty for no limit. Before opening the page says when it opens; after closing the link shows “page not found”.</p>
+        <div className="flex items-start gap-3">
+          <button
+            type="button"
+            role="switch"
+            id="fs-countdown"
+            aria-checked={v.show_countdown}
+            aria-describedby="fs-countdown-note"
+            disabled={!canEdit}
+            onClick={() => setV((cur) => ({ ...cur, show_countdown: !cur.show_countdown }))}
+            className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-50 ${v.show_countdown ? "bg-primary" : "bg-slate-400"}`}
+          >
+            <span aria-hidden className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${v.show_countdown ? "translate-x-5" : ""}`} />
+          </button>
+          <div>
+            <Label htmlFor="fs-countdown">Show a countdown on the form page</Label>
+            <p id="fs-countdown-note" className={`mt-1 text-xs ${v.show_countdown && !v.opens_at && !v.closes_at ? "font-medium text-amber-800" : "text-slate-500"}`}>
+              {v.show_countdown && !v.opens_at && !v.closes_at ? "Set an opening or closing time above, or there is nothing to count down to." : "People see the time left until the form opens or closes."}
+            </p>
+          </div>
+        </div>
         <div className="space-y-1.5">
           <Label htmlFor="fs-unique">One response per…</Label>
           <select id="fs-unique" className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm sm:w-80" value={v.unique_field_key} onChange={(e) => set("unique_field_key", e.target.value)} disabled={!canEdit || (form.submission_count > 0 && !!form.unique_field_key)}>

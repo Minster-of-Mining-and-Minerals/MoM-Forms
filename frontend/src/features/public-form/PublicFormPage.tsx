@@ -8,6 +8,8 @@ import type { PublicForm, UploadedFile } from "@/redux/types/form";
 import { FormFilesApi, FormFilesContext, FormRenderer } from "@/features/forms/component/FormRenderer";
 import { Answers, Language, pickText, shownAnswers, validateAnswers } from "@/features/forms/component/formLogic";
 import { formatDateTime } from "@/utils/date";
+import { clockOffset } from "./countdownTime";
+import { CountdownBox, CountdownLine, useReached } from "./Countdown";
 
 /**
  * The public form page: /f/<id>. No account. The server page loads the form first (and answers 404 when it is closed). Answers are kept in this browser
@@ -82,6 +84,8 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
   const [sending, setSending] = useState(false);
   const [uploads, setUploads] = useState(0);
   const [done, setDone] = useState<{ success_message: string | null; success_message_am: string | null } | null>(null);
+  // Server clock minus this device's clock, so a wrong clock here doesn't change the countdown
+  const [offset, setOffset] = useState(() => (initial ? Date.parse(initial.server_time) - Date.now() : 0));
   const website = useRef<HTMLInputElement>(null);
 
   // Language: remembered on this device
@@ -120,6 +124,60 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
     if (initial) setStored(readStored(slug) ?? newStored());
     else load();
   }, [load, initial, slug]);
+
+  /** Read the form again without disturbing the page. Returns the HTTP status (0: no connection). */
+  const refresh = useCallback(async () => {
+    try {
+      const sent = Date.now();
+      const r = await fetch(`/api/public/forms/${encodeURIComponent(slug)}`, { cache: "no-store" });
+      const received = Date.now();
+      if (r.ok) {
+        const { data } = await r.json();
+        setOffset(clockOffset(data.server_time, sent, received));
+        setForm(data);
+      }
+      return r.status;
+    } catch {
+      return 0;
+    }
+  }, [slug]);
+
+  // The countdown: to the opening time, then to the closing time
+  const counting = !!form?.show_countdown && !done;
+  const opensAt = counting && form.state === "not_open_yet" ? form.opens_at : null;
+  const closesAt = counting && form.state === "open" ? form.closes_at : null;
+  const opened = useReached(opensAt, offset);
+  const ended = useReached(closesAt, offset);
+
+  // Set the clock exactly (the first page may have taken long to arrive)
+  useEffect(() => {
+    if (counting) refresh();
+  }, [counting, refresh]);
+
+  // Opening time: ask for the questions until the form opens (at slightly different moments for each visitor)
+  useEffect(() => {
+    if (!opened) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const ask = async () => {
+      const status = await refresh();
+      if (stopped) return;
+      if (status === 404) setLoadError("not_found");
+      else timer = setTimeout(ask, 5000);
+    };
+    timer = setTimeout(ask, Math.random() * 2000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [opened, refresh]);
+
+  // Closing time: the answers stay on the page; if the admin moved the closing time, the form goes on
+  useEffect(() => {
+    if (!ended) return;
+    const timer = setTimeout(refresh, Math.random() * 2000);
+    return () => clearTimeout(timer);
+  }, [ended, refresh]);
 
   // Keep the answers on this device
   useEffect(() => {
@@ -182,7 +240,7 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
   };
 
   const submit = async () => {
-    if (!form?.definition || !stored) return;
+    if (!form?.definition || !stored || ended) return;
     setMessage(null);
     if (uploads > 0) return setMessage(say("uploading"));
     const found = validateAnswers(form.definition, stored.answers, language);
@@ -304,7 +362,14 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
           {description}
         </p>
       )}
-      {form.state === "open" && form.closes_at && (
+      {closesAt && !ended && <CountdownBox target={closesAt} offset={offset} kind="closes" language={language} />}
+      {opensAt && !opened && <CountdownBox target={opensAt} offset={offset} kind="opens" language={language} />}
+      {ended && (
+        <p className="mt-3 flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-800">
+          <Lock className="h-4 w-4 shrink-0" /> {say("closed")}
+        </p>
+      )}
+      {form.state === "open" && form.closes_at && !closesAt && (
         <p className="mt-3 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
           <CalendarClock className="h-4 w-4 shrink-0" /> {say("closesAt")} {formatDateTime(form.closes_at)}
         </p>
@@ -356,12 +421,17 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
       </div>
 
       <div className="sticky bottom-0 z-20 -mx-3 mt-5 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
-        {message && (
+        {closesAt && !ended && <CountdownLine target={closesAt} offset={offset} kind="closes" language={language} />}
+        {ended ? (
+          <p role="alert" className="mb-2 text-center text-sm font-semibold text-red-700">
+            {say("closed")}
+          </p>
+        ) : message && (
           <p role="alert" className="mb-2 text-sm font-medium text-red-600">
             {message}
           </p>
         )}
-        <Button className="h-12 w-full gap-2 text-base" onClick={submit} disabled={sending}>
+        <Button className="h-12 w-full gap-2 text-base" onClick={submit} disabled={sending || ended}>
           {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
           {sending ? say("sending") : say("send")}
         </Button>
