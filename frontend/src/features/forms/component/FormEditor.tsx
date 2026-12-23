@@ -4,21 +4,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
+  AlignLeft,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Calendar,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  CircleDot,
   ClipboardPaste,
   Copy,
-  Edit,
   GitBranch,
+  Hash,
+  type LucideIcon,
+  Mail,
+  MousePointerClick,
+  Phone,
   Plus,
   Search,
-  Settings2,
+  ShieldCheck,
   Smartphone,
   Trash2,
+  Type,
   Undo2,
+  Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,11 +42,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useSidebar } from "@/components/ui/sidebar";
 import { usePublishDraftMutation, useSaveDraftMutation } from "@/redux/api/formApi";
-import { FIELD_TYPE_LABEL, FieldType, FormDefinition, FormDetail, FormField, FormSection } from "@/redux/types/form";
-import { defaultsFor, FieldEditorDialog } from "./FieldEditorDialog";
+import { FIELD_TYPE_LABEL, FieldType, FormDefinition, FormDetail, FormField, } from "@/redux/types/form";
+import { clearConditionsOn, conditionText, defaultsFor, definitionProblems, dependentsOf, nameNewQuestions, Selection, toSave } from "./editorLogic";
+import { FieldSettings } from "./FieldSettings";
 import { FormRenderer } from "./FormRenderer";
-import { SectionDialog, textareaClass } from "./FormEditorParts";
+import { SectionSettings, textareaClass } from "./FormEditorParts";
 import { Answers, Language, allFieldKeys, keyFromLabel } from "./formLogic";
 
 interface Props {
@@ -48,107 +60,199 @@ interface Props {
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const ETHIOPIC = /[ሀ-᎟ⶀ-⷟]/;
-const PREVIEW_KEY = "mf.formEditor.showPreview";
 const AUTOSAVE_MS = 2500;
 const HISTORY_LIMIT = 50;
+/** Typing in one box within this time is one step for Undo */
+const TYPING_MS = 1500;
 
-/** Missing translations and other things to fix, per question. */
-const fieldIssues = (f: FormField): string[] => {
-  const issues: string[] = [];
-  // Applicants choose Amharic or English: both texts are wanted
-  if (!f.label?.trim() && !f.label_am?.trim()) issues.push("Question text missing");
-  else if (!f.label_am?.trim()) issues.push("Amharic missing");
-  else if (!f.label?.trim()) issues.push("English missing");
-  if ((f.type === "select" || f.type === "checkboxes") && !f.options?.length) issues.push("No choices");
-  if ((f.options || []).some((o) => !o.label_am?.trim())) issues.push("Choice in Amharic missing");
-  if (f.type === "consent" && !f.text?.trim() && !f.text_am?.trim()) issues.push("Statement missing");
-  return issues;
-};
+const PALETTE: { group: string; items: { type: FieldType; icon: LucideIcon }[] }[] = [
+  {
+    group: "Text and numbers",
+    items: [
+      { type: "text", icon: Type },
+      { type: "long_text", icon: AlignLeft },
+      { type: "number", icon: Hash },
+      { type: "email", icon: Mail },
+      { type: "phone", icon: Phone },
+      { type: "date", icon: Calendar },
+    ],
+  },
+  {
+    group: "Choices",
+    items: [
+      { type: "select", icon: CircleDot },
+      { type: "checkboxes", icon: CheckSquare },
+    ],
+  },
+  {
+    group: "Files and agreement",
+    items: [
+      { type: "file", icon: Upload },
+      { type: "consent", icon: ShieldCheck },
+    ],
+  },
+];
+const TYPE_ICON = Object.fromEntries(PALETTE.flatMap((g) => g.items.map((i) => [i.type, i.icon]))) as Record<FieldType, LucideIcon>;
 
-const readPreviewPref = () => {
-  try {
-    return window.localStorage.getItem(PREVIEW_KEY) !== "0";
-  } catch {
-    return true;
-  }
-};
+/** Translations still missing (the form can be saved without them). */
+const missingAmharic = (f: FormField) =>
+  !f.label_am?.trim() || (f.options ?? []).some((o) => !o.label_am?.trim()) || (f.type === "consent" && !f.text_am?.trim());
 
-/** Layout A: section outline · questions edited in place · live phone preview (can be hidden). */
+const panelClass = "rounded-xl border border-slate-200 bg-white";
+/** Side panels stay in view and scroll on their own */
+const sidePanelClass = "lg:sticky lg:top-[9.25rem] lg:max-h-[calc(100dvh-10rem)] lg:overflow-y-auto";
+
+/** Form builder: question types and sections on the left, the form in the middle, settings of the selected item (or the preview) on the right. */
 export function FormEditor({ form, canPublish, onExit }: Props) {
-
   const [def, setDef] = useState<FormDefinition>(() => clone(form.draft!.definition));
+  const defRef = useRef(def);
   const [changeNote, setChangeNote] = useState(form.draft?.change_note ?? "");
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
   const [serverErrors, setServerErrors] = useState<string[]>([]);
+  /** Counts changes, so a save that finishes late doesn't mark newer changes as saved */
+  const revision = useRef(0);
   const history = useRef<FormDefinition[]>([]);
   const [historySize, setHistorySize] = useState(0);
+  const lastChange = useRef({ tag: "", at: 0 });
 
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Selection>(null);
+  const [activeSection, setActiveSection] = useState<string | null>(def.sections[0]?.key ?? null);
+  const [tab, setTab] = useState<"settings" | "preview">("settings");
+  /** Small screens: the right panel opens over the form */
+  const [panelOpen, setPanelOpen] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0;
+  }, [tab, selection?.key]);
+  /** The item just added: its text box gets the cursor */
+  const [justAdded, setJustAdded] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [showPreview, setShowPreview] = useState(true);
   const [search, setSearch] = useState("");
-  const [advanced, setAdvanced] = useState<{ sectionIndex: number; fieldIndex: number | null; field: FormField } | null>(null);
-  const [sectionEdit, setSectionEdit] = useState<{ index: number | null; section: FormSection } | null>(null);
-  const [pasteInto, setPasteInto] = useState<number | null>(null);
+  const [pasteInto, setPasteInto] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  /** Questions added in this sitting: named after their text (see nameNewQuestions) */
+  const fresh = useRef(new Set<string>());
+  const publishedKeys = useMemo(() => (form.published ? allFieldKeys(form.published.definition) : new Set<string>()), [form.published]);
 
   const [saveDraft] = useSaveDraftMutation();
 
-  useEffect(() => setShowPreview(readPreviewPref()), []);
-  const togglePreview = () =>
-    setShowPreview((v) => {
-      try {
-        window.localStorage.setItem(PREVIEW_KEY, v ? "0" : "1");
-      } catch {
-        /* preference only */
-      }
-      return !v;
-    });
+  // The builder needs the width: fold the menu while it is open
+  const { open: menuOpen, setOpen: setMenuOpen } = useSidebar();
+  const menu = useRef({ wasOpen: menuOpen, setMenuOpen });
+  menu.current.setMenuOpen = setMenuOpen;
+  useEffect(() => {
+    const m = menu.current;
+    if (!m.wasOpen) return;
+    m.setMenuOpen(false);
+    return () => m.setMenuOpen(true);
+  }, []);
 
-  /** Every change goes through here: remembered for Undo, marks the form unsaved. */
-  const update = useCallback((fn: (d: FormDefinition) => void) => {
-    setDef((cur) => {
-      history.current = [...history.current.slice(-(HISTORY_LIMIT - 1)), clone(cur)];
-      setHistorySize(history.current.length);
-      const next = clone(cur);
-      fn(next);
-      return next;
-    });
+  const put = useCallback((next: FormDefinition) => {
+    defRef.current = next;
+    revision.current += 1;
+    setDef(next);
     setDirty(true);
     setSaveState("unsaved");
   }, []);
 
+  /** Every change goes through here: remembered for Undo, marks the form unsaved. `tag`: typing in one box. */
+  const update = useCallback(
+    (fn: (d: FormDefinition) => void, tag = "") => {
+      const now = Date.now();
+      const typing = !!tag && tag === lastChange.current.tag && now - lastChange.current.at < TYPING_MS;
+      lastChange.current = { tag, at: now };
+      if (!typing) {
+        history.current = [...history.current.slice(-(HISTORY_LIMIT - 1)), defRef.current];
+        setHistorySize(history.current.length);
+      }
+      const next = clone(defRef.current);
+      fn(next);
+      put(next);
+    },
+    [put],
+  );
+
   const undo = () => {
     const prev = history.current.pop();
     setHistorySize(history.current.length);
-    if (!prev) return;
-    setDef(prev);
-    setDirty(true);
-    setSaveState("unsaved");
+    lastChange.current = { tag: "", at: 0 };
+    if (prev) put(prev);
   };
 
-  // ---------- autosave ----------
+  // ---------- selection ----------
+  const nameQuestions = (target?: string) => {
+    const next = nameNewQuestions(defRef.current, fresh.current, publishedKeys, [target, form.unique_field_key]);
+    if (next !== defRef.current) put(next);
+  };
+  const select = (next: Selection, sectionKey?: string, added = false) => {
+    nameQuestions(next?.key);
+    setSelection(next);
+    setJustAdded(added && next ? next.key : null);
+    if (next) {
+      setTab("settings");
+      setPanelOpen(true);
+    }
+    if (sectionKey) setActiveSection(sectionKey);
+  };
+
+  const selected = useMemo(() => {
+    if (!selection) return null;
+    for (const [si, s] of def.sections.entries()) {
+      if (selection.kind === "section") {
+        if (s.key === selection.key) return { kind: "section" as const, si, section: s };
+      } else {
+        const fi = s.fields.findIndex((f) => f.key === selection.key);
+        if (fi >= 0) return { kind: "field" as const, si, fi, section: s, field: s.fields[fi] };
+      }
+    }
+    return null; // deleted, or taken back with Undo
+  }, [selection, def]);
+
+  const jumpTo = (elementId: string, sectionKey?: string) => {
+    if (sectionKey)
+      setCollapsed((c) => {
+        const n = new Set(c);
+        n.delete(sectionKey);
+        return n;
+      });
+    setTimeout(() => document.getElementById(elementId)?.scrollIntoView({ behavior: "smooth", block: elementId.startsWith("s-") ? "start" : "center" }), 50);
+  };
+  const goTo = (kind: "field" | "section", key: string) => {
+    const s = defRef.current.sections.find((x) => (kind === "section" ? x.key === key : x.fields.some((f) => f.key === key)));
+    if (!s) return;
+    select({ kind, key }, s.key);
+    jumpTo(`${kind === "field" ? "q" : "s"}-${key}`, kind === "field" ? s.key : undefined);
+  };
+
+  // ---------- saving ----------
+  const problems = useMemo(() => definitionProblems(def), [def]);
+  const problemsOf = (kind: "field" | "section", key: string) => problems.filter((p) => p.kind === kind && p.key === key).map((p) => p.text);
+
   const saveNow = useCallback(async () => {
+    const at = revision.current;
     setSaveState("saving");
     try {
-      await saveDraft({ id: form.form_id, definition: def, change_note: changeNote.trim() || null }).unwrap();
-      setDirty(false);
-      setSaveState("saved");
+      await saveDraft({ id: form.form_id, definition: toSave(defRef.current), change_note: changeNote.trim() || null }).unwrap();
       setServerErrors([]);
+      if (at === revision.current) {
+        setDirty(false);
+        setSaveState("saved");
+      } else setSaveState("unsaved");
       return true;
     } catch (e: any) {
       setSaveState("error");
       setServerErrors(e?.data?.errors || [e?.data?.message || "Could not save."]);
       return false;
     }
-  }, [saveDraft, form.form_id, def, changeNote]);
+  }, [saveDraft, form.form_id, changeNote]);
 
+  // Saves by itself shortly after the last change; an unfinished question waits until it is filled in
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || problems.length) return;
     const t = setTimeout(saveNow, AUTOSAVE_MS);
     return () => clearTimeout(t);
-  }, [dirty, def, changeNote, saveNow]);
+  }, [dirty, def, changeNote, problems, saveNow]);
 
   // Warn before closing the tab with unsaved changes
   useEffect(() => {
@@ -161,9 +265,26 @@ export function FormEditor({ form, canPublish, onExit }: Props) {
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
 
+  /** Before leaving or publishing: nothing may be half finished. */
+  const finished = () => {
+    const [first] = definitionProblems(defRef.current);
+    if (!first) return true;
+    goTo(first.kind, first.key);
+    toast.error(`${first.text}, or delete it.`);
+    return false;
+  };
   const exit = async () => {
-    if (dirty && !(await saveNow())) return;
+    if (dirty) {
+      if (!finished()) return;
+      nameQuestions();
+      if (!(await saveNow())) return;
+    }
     onExit();
+  };
+  const review = () => {
+    if (!finished()) return;
+    nameQuestions();
+    setReviewing(true);
   };
 
   // ---------- derived ----------
@@ -172,79 +293,92 @@ export function FormEditor({ form, canPublish, onExit }: Props) {
     return {
       sections: def.sections.length,
       questions: fields.length,
-      missingAmharic: fields.filter((f) => !f.label_am?.trim()).length + def.sections.filter((s) => !s.title_am?.trim()).length,
-      withIssues: fields.filter((f) => fieldIssues(f).length).length,
+      missingAmharic: fields.filter(missingAmharic).length + def.sections.filter((s) => !s.title_am?.trim()).length,
     };
   }, [def]);
 
   const searchResults = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (q.length < 2) return [];
-    const out: { section: FormSection; field: FormField; si: number }[] = [];
-    def.sections.forEach((s, si) =>
-      s.fields.forEach((f) => {
-        if ((f.label ?? "").toLowerCase().includes(q) || (f.label_am ?? "").includes(search.trim())) out.push({ section: s, field: f, si });
-      }),
-    );
-    return out.slice(0, 8);
+    return def.sections
+      .flatMap((section) => section.fields.map((field) => ({ section, field })))
+      .filter(({ field: f }) => (f.label ?? "").toLowerCase().includes(q) || (f.label_am ?? "").includes(search.trim()))
+      .slice(0, 8);
   }, [search, def]);
 
-  const jumpTo = (elementId: string, sectionKey?: string) => {
-    if (sectionKey) setCollapsed((c) => {
-      const n = new Set(c);
-      n.delete(sectionKey);
-      return n;
-    });
-    setTimeout(() => document.getElementById(elementId)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
-  };
-
   /** Choice questions before (si, fi) — what a condition may use. */
-  const sourcesBefore = (si: number, fi: number) => {
-    const out: FormField[] = [];
-    def.sections.forEach((s, i) => {
-      if (i > si) return;
-      s.fields.forEach((f, j) => {
-        if (i === si && j >= fi) return;
-        if (f.type === "select") out.push(f);
-      });
-    });
-    return out;
+  const sourcesBefore = (si: number, fi: number) => def.sections.slice(0, si + 1).flatMap((s, i) => (i === si ? s.fields.slice(0, fi) : s.fields)).filter((f) => f.type === "select");
+
+  // ---------- actions ----------
+  const takenKeys = () => new Set([...allFieldKeys(defRef.current), ...publishedKeys]);
+
+  const addSection = () => {
+    const key = keyFromLabel(`section ${def.sections.length + 1}`, new Set(def.sections.map((s) => s.key)), "section");
+    update((d) => d.sections.push({ key, title: "", title_am: "", number: String(d.sections.length + 1), fields: [] }));
+    select({ kind: "section", key }, key, true);
+    jumpTo(`s-${key}`);
   };
 
-  // ---------- question actions ----------
-  const addQuestion = (si: number, type: FieldType) => {
-    // Choice and agreement questions need their choices / statement: open the full editor
-    if (type === "select" || type === "checkboxes" || type === "consent") {
-      setAdvanced({ sectionIndex: si, fieldIndex: null, field: { key: "", type, label: "", label_am: "", required: false, ...defaultsFor(type) } });
-      return;
-    }
-    const key = keyFromLabel(`new ${type}`, allFieldKeys(def));
+  /** Adds below the selected question, or at the end of the section being worked on. */
+  const addQuestion = (type: FieldType) => {
+    const key = keyFromLabel(`new ${type}`, takenKeys());
+    fresh.current.add(key);
     const field: FormField = { key, type, label: "", label_am: "", required: true, ...defaultsFor(type) };
-    update((d) => d.sections[si].fields.push(field));
-    setSelected(key);
-    jumpTo(`q-${key}`, def.sections[si].key);
+    let sectionKey = selected?.section.key ?? activeSection;
+    if (!def.sections.some((s) => s.key === sectionKey)) sectionKey = def.sections.at(-1)?.key ?? null;
+    update((d) => {
+      if (!sectionKey) {
+        sectionKey = "general";
+        d.sections.push({ key: sectionKey, title: "General information", title_am: "አጠቃላይ መረጃ", number: "1", fields: [] });
+      }
+      const s = d.sections.find((x) => x.key === sectionKey)!;
+      const after = selected?.kind === "field" ? s.fields.findIndex((f) => f.key === selected.field.key) : -1;
+      s.fields.splice(after >= 0 ? after + 1 : s.fields.length, 0, field);
+    });
+    select({ kind: "field", key }, sectionKey!, true);
+    jumpTo(`q-${key}`, sectionKey!);
   };
 
   const duplicateQuestion = (si: number, fi: number) => {
-    const original = def.sections[si].fields[fi];
-    const copy = clone(original);
-    copy.key = keyFromLabel(original.label || original.key, allFieldKeys(def));
+    const copy = clone(def.sections[si].fields[fi]);
+    copy.key = keyFromLabel(copy.label || copy.key, takenKeys());
+    fresh.current.add(copy.key);
     update((d) => d.sections[si].fields.splice(fi + 1, 0, copy));
-    setSelected(copy.key);
+    select({ kind: "field", key: copy.key }, def.sections[si].key);
   };
 
   const duplicateSection = (si: number) => {
-    const taken = allFieldKeys(def);
+    const taken = takenKeys();
     const s = clone(def.sections[si]);
     s.key = keyFromLabel(`${s.title} copy`, new Set(def.sections.map((x) => x.key)), "section");
     s.title = `${s.title} (copy)`;
     s.fields = s.fields.map((f) => {
-      const k = keyFromLabel(f.label || "question", taken);
-      taken.add(k);
-      return { ...f, key: k, show_if: undefined };
+      const key = keyFromLabel(f.label || "question", taken);
+      taken.add(key);
+      return { ...f, key, show_if: undefined };
     });
     update((d) => d.sections.splice(si + 1, 0, s));
+    select({ kind: "section", key: s.key }, s.key);
     toast.success("Section duplicated. Conditions inside it were removed; set them again if needed.");
+  };
+
+  const deleteQuestion = (si: number, fi: number) => {
+    const f = def.sections[si].fields[fi];
+    const n = dependentsOf(def, f.key);
+    const empty = !f.label?.trim() && !f.label_am?.trim();
+    if (!empty && !window.confirm(`Delete this question?${n ? ` ${n} item${n === 1 ? "" : "s"} shown only for its answers will then always show.` : ""}`)) return;
+    update((d) => {
+      d.sections[si].fields.splice(fi, 1);
+      clearConditionsOn(d, new Set([f.key]));
+    });
+  };
+  const deleteSection = (si: number) => {
+    const s = def.sections[si];
+    if ((s.fields.length || s.title.trim()) && !window.confirm(`Delete “${s.title}” and its ${s.fields.length} questions?`)) return;
+    update((d) => {
+      d.sections.splice(si, 1);
+      clearConditionsOn(d, new Set(s.fields.map((f) => f.key)));
+    });
   };
 
   const moveField = (si: number, fi: number, dir: -1 | 1) =>
@@ -258,34 +392,37 @@ export function FormEditor({ form, canPublish, onExit }: Props) {
       const [s] = d.sections.splice(si, 1);
       d.sections.splice(si + dir, 0, s);
     });
-  const setField = (si: number, fi: number, patch: Partial<FormField>) =>
-    update((d) => {
-      d.sections[si].fields[fi] = { ...d.sections[si].fields[fi], ...patch };
-    });
 
-  const statusLabel = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes", error: "Not saved — see the problem below" }[saveState];
+  const statusLabel = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes", error: "Not saved: see the problem below" }[saveState];
 
   return (
     <div className="flex flex-col gap-4">
       {/* ---------- top bar ---------- */}
-      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
+      <header className="z-20 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm lg:sticky lg:top-[4.5rem]">
         <Button variant="outline" size="icon" onClick={exit} aria-label="Back to the form">
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <div className="min-w-0 flex-1 basis-64">
+        <div className="min-w-0 flex-1 basis-56">
           <p className="truncate font-bold text-slate-900">{form.name}</p>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
             <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">Draft version {form.draft?.version_number}</span>
-            <span className={saveState === "error" ? "font-medium text-red-600" : ""}>{statusLabel}</span>
-            <span>·</span>
+            {dirty && problems.length > 0 ? (
+              <button type="button" className="font-semibold text-red-700 underline" onClick={() => goTo(problems[0].kind, problems[0].key)}>
+                Not saved yet: {problems.length} thing{problems.length === 1 ? "" : "s"} to finish
+              </button>
+            ) : (
+              <span role="status" className={saveState === "error" ? "font-medium text-red-600" : ""}>
+                {statusLabel}
+              </span>
+            )}
             <span>
-              {counts.sections} sections · {counts.questions} questions
+              · {counts.sections} section{counts.sections === 1 ? "" : "s"} · {counts.questions} question{counts.questions === 1 ? "" : "s"}
             </span>
             {counts.missingAmharic > 0 && <span className="font-medium text-amber-700">· {counts.missingAmharic} without Amharic</span>}
           </div>
         </div>
 
-        <div className="relative w-full sm:w-64">
+        <div className="relative w-full sm:w-52">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <label htmlFor="form-search" className="sr-only">
             Search the form
@@ -299,16 +436,12 @@ export function FormEditor({ form, canPublish, onExit }: Props) {
                     type="button"
                     className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50"
                     onClick={() => {
-                      setSelected(field.key);
                       setSearch("");
-                      jumpTo(`q-${field.key}`, section.key);
+                      goTo("field", field.key);
                     }}
                   >
-                    <span lang="am" className="block truncate text-slate-900">{field.label_am || field.label}</span>
-                    <span className="block truncate text-xs text-slate-500">
-                      {section.number ? `${section.number}. ` : ""}
-                      {section.title}
-                    </span>
+                    <span className="block truncate text-slate-900">{field.label || field.label_am}</span>
+                    <span className="block truncate text-xs text-slate-500">{section.title}</span>
                   </button>
                 </li>
               ))}
@@ -316,13 +449,20 @@ export function FormEditor({ form, canPublish, onExit }: Props) {
           )}
         </div>
 
-        <Button variant={showPreview ? "secondary" : "outline"} className="gap-1" onClick={togglePreview} aria-pressed={showPreview}>
-          <Smartphone className="h-4 w-4" /> {showPreview ? "Hide preview" : "Live preview"}
+        <Button
+          variant="outline"
+          className="gap-1 lg:hidden"
+          onClick={() => {
+            setTab("preview");
+            setPanelOpen(true);
+          }}
+        >
+          <Smartphone className="h-4 w-4" /> Preview
         </Button>
         <Button variant="outline" className="gap-1" onClick={undo} disabled={!historySize}>
           <Undo2 className="h-4 w-4" /> Undo
         </Button>
-        {canPublish && <Button onClick={() => setReviewing(true)}>Review &amp; publish</Button>}
+        {canPublish && <Button onClick={review}>Review &amp; publish</Button>}
       </header>
 
       {serverErrors.length > 0 && (
@@ -338,200 +478,230 @@ export function FormEditor({ form, canPublish, onExit }: Props) {
         </div>
       )}
 
-      <div className={`grid items-start gap-4 lg:grid-cols-[240px_minmax(0,1fr)] ${showPreview ? "xl:grid-cols-[220px_minmax(0,1fr)_340px]" : ""}`}>
-        {/* ---------- outline ---------- */}
-        <nav aria-label="Sections" className="flex w-full flex-col gap-1 rounded-xl border border-slate-200 bg-white p-3 lg:sticky lg:top-24">
-          <p className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Sections</p>
-          {def.sections.map((s) => {
-            const issues = s.fields.filter((f) => fieldIssues(f).length).length;
-            return (
+      <div className="grid items-start gap-4 lg:grid-cols-[210px_minmax(0,1fr)_330px] xl:grid-cols-[230px_minmax(0,1fr)_370px]">
+        {/* ---------- left: question types and sections ---------- */}
+        <div className={`${panelClass} ${sidePanelClass} divide-y`}>
+          <section aria-labelledby="palette-title" className="p-3">
+            <h2 id="palette-title" className="px-2 text-sm font-bold text-primary">
+              Add a question
+            </h2>
+            <p className="px-2 pb-2 text-xs text-slate-500">Click a type to add it to the form.</p>
+            {PALETTE.map((g) => (
+              <div key={g.group} className="pb-2">
+                <p className="px-2 py-1 text-xs font-semibold text-slate-500">{g.group}</p>
+                <div className="grid grid-cols-2 gap-0.5 lg:grid-cols-1">
+                  {g.items.map(({ type, icon: Icon }) => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => addQuestion(type)}
+                      className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm text-slate-700 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-primary group-hover:bg-primary group-hover:text-white">
+                        <Icon className="h-4 w-4" aria-hidden />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{FIELD_TYPE_LABEL[type]}</span>
+                      <Plus className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-primary" aria-hidden />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </section>
+          <nav aria-label="Sections" className="flex flex-col gap-0.5 p-3">
+            <h2 className="px-2 pb-1 text-sm font-bold text-primary">Sections</h2>
+            {def.sections.map((s) => (
               <button
                 key={s.key}
                 type="button"
-                onClick={() => jumpTo(`s-${s.key}`, s.key)}
-                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-slate-700 hover:bg-slate-50"
+                aria-current={activeSection === s.key || undefined}
+                onClick={() => goTo("section", s.key)}
+                className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${activeSection === s.key ? "bg-primary/10 font-semibold text-primary" : "text-slate-700 hover:bg-slate-50"}`}
               >
                 <span className="truncate">
                   {s.number ? `${s.number}. ` : ""}
-                  {s.title}
+                  {s.title || "New section"}
                 </span>
-                <span className={`shrink-0 text-xs ${issues ? "font-semibold text-amber-700" : "text-slate-400"}`}>{issues ? `${issues}!` : s.fields.length}</span>
+                <span className="shrink-0 text-xs font-normal text-slate-500">{s.fields.length}</span>
               </button>
-            );
-          })}
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2 border-dashed"
-            onClick={() => setSectionEdit({ index: null, section: { key: "", title: "", title_am: "", number: String(def.sections.length + 1), fields: [] } })}
-          >
-            <Plus className="h-4 w-4" /> Add section
-          </Button>
-          {counts.withIssues > 0 && (
-            <p className="mt-2 rounded-lg bg-amber-50 px-2 py-2 text-xs text-amber-800">
-              {counts.withIssues} question{counts.withIssues === 1 ? " needs" : "s need"} attention (marked in yellow)
-            </p>
-          )}
-        </nav>
+            ))}
+            <Button variant="outline" size="sm" className="mt-2 border-dashed" onClick={addSection}>
+              <Plus className="h-4 w-4" /> Add section
+            </Button>
+          </nav>
+        </div>
 
-        {/* ---------- questions ---------- */}
+        {/* ---------- middle: the form ---------- */}
         <main className="min-w-0 space-y-4">
+          {def.sections.length === 0 && (
+            <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white p-10 text-center">
+              <MousePointerClick className="mx-auto h-8 w-8 text-slate-400" aria-hidden />
+              <p className="mt-2 font-semibold text-slate-900">This form is empty</p>
+              <p className="text-sm text-slate-500">Choose a question type to start.</p>
+            </div>
+          )}
           {def.sections.map((s, si) => {
             const isCollapsed = collapsed.has(s.key);
+            const isSelected = selected?.kind === "section" && selected.section.key === s.key;
+            const issues = problemsOf("section", s.key);
             return (
-              <section key={s.key} id={`s-${s.key}`} className="scroll-mt-28 rounded-xl border border-slate-200 bg-white">
-                <div className="flex items-start gap-2 px-4 py-3">
+              <section
+                key={s.key}
+                id={`s-${s.key}`}
+                className={`scroll-mt-40 rounded-xl border bg-white ${isSelected ? "border-primary ring-2 ring-primary/25" : activeSection === s.key ? "border-primary/40" : "border-slate-200"}`}
+              >
+                <div className="flex items-start gap-1 px-3 py-3">
                   <button
                     type="button"
                     aria-label={isCollapsed ? "Expand section" : "Collapse section"}
+                    aria-expanded={!isCollapsed}
                     onClick={() =>
                       setCollapsed((c) => {
                         const n = new Set(c);
-                        if (n.has(s.key)) n.delete(s.key);
-                        else n.add(s.key);
+                        if (!n.delete(s.key)) n.add(s.key);
                         return n;
                       })
                     }
-                    className="mt-1 text-slate-500"
+                    className="mt-0.5 rounded p-1 text-slate-500 hover:bg-slate-100"
                   >
                     {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                   </button>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-golden-deep">{s.number ? `Section ${s.number}` : "Section"}</p>
-                    <p className="font-bold text-slate-900">{s.title}</p>
-                    {s.title_am ? (
-                      <p lang="am" className="text-sm text-slate-600">
+                  <button type="button" aria-pressed={isSelected} onClick={() => select({ kind: "section", key: s.key }, s.key)} className="min-w-0 flex-1 text-left">
+                    <span className="block font-bold text-slate-900">
+                      {s.number && <span className="mr-1.5 text-golden-deep">{s.number}.</span>}
+                      {s.title || <em className="font-normal text-slate-500">New section</em>}
+                    </span>
+                    {s.title_am && (
+                      <span lang="am" className="block text-sm text-slate-600">
                         {s.title_am}
-                      </p>
-                    ) : (
-                      <p className="text-xs font-medium text-amber-700">Amharic title missing</p>
+                      </span>
                     )}
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {s.show_if && (
-                        <span className="flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-medium text-violet-800">
-                          <GitBranch className="h-3 w-3" /> only if {s.show_if.field} = {s.show_if.in.join(" / ")}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <Button variant="ghost" size="icon" aria-label="Edit section" onClick={() => setSectionEdit({ index: si, section: clone(s) })}>
-                    <Edit className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" aria-label="Duplicate section" onClick={() => duplicateSection(si)}>
-                    <Copy className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" aria-label="Move section up" disabled={si === 0} onClick={() => moveSection(si, -1)}>
-                    <ArrowUp className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" aria-label="Move section down" disabled={si === def.sections.length - 1} onClick={() => moveSection(si, 1)}>
-                    <ArrowDown className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Delete section"
-                    onClick={() => {
-                      if (window.confirm(`Delete “${s.title}” and its ${s.fields.length} questions?`)) update((d) => d.sections.splice(si, 1));
-                    }}
-                  >
-                    <Trash2 className="h-4 w-4 text-red-500" />
-                  </Button>
+                    <Tags condition={s.show_if && conditionText(def, s.show_if)} issues={issues} noAmharic={!s.title_am?.trim()} />
+                  </button>
+                  <RowActions
+                    what="section"
+                    isFirst={si === 0}
+                    isLast={si === def.sections.length - 1}
+                    onDuplicate={() => duplicateSection(si)}
+                    onMove={(dir) => moveSection(si, dir)}
+                    onDelete={() => deleteSection(si)}
+                  />
                 </div>
 
                 {!isCollapsed && (
-                  <div className="space-y-2 border-t px-4 py-3">
+                  <div className="space-y-2 border-t px-3 py-3">
                     {s.fields.map((f, fi) => (
-                      <QuestionItem
+                      <QuestionRow
                         key={f.key}
                         field={f}
                         index={fi + 1}
-                        open={selected === f.key}
+                        selected={selected?.kind === "field" && selected.field.key === f.key}
+                        condition={f.show_if && conditionText(def, f.show_if)}
+                        issues={problemsOf("field", f.key)}
                         isFirst={fi === 0}
                         isLast={fi === s.fields.length - 1}
-                        onOpen={() => setSelected(selected === f.key ? null : f.key)}
-                        onChange={(patch) => setField(si, fi, patch)}
-                        onAdvanced={() => setAdvanced({ sectionIndex: si, fieldIndex: fi, field: clone(f) })}
+                        onSelect={() => select({ kind: "field", key: f.key }, s.key)}
                         onDuplicate={() => duplicateQuestion(si, fi)}
                         onMove={(dir) => moveField(si, fi, dir)}
-                        onDelete={() => {
-                          if (window.confirm("Delete this question?")) update((d) => d.sections[si].fields.splice(fi, 1));
-                        }}
+                        onDelete={() => deleteQuestion(si, fi)}
                       />
                     ))}
-                    {s.fields.length === 0 && <p className="py-2 text-sm text-slate-500">No questions yet. Add one below, or paste several at once.</p>}
-                    <QuickAddBar onAdd={(t) => addQuestion(si, t)} onPaste={() => setPasteInto(si)} />
+                    {s.fields.length === 0 && (
+                      <p className="rounded-lg border-2 border-dashed border-slate-200 px-3 py-6 text-center text-sm text-slate-500">
+                        {activeSection === s.key ? "No questions yet. Choose a question type to add one here." : "No questions yet. Select this section, then choose a question type."}
+                      </p>
+                    )}
+                    <Button variant="ghost" size="sm" className="gap-1 text-slate-600" onClick={() => setPasteInto(s.key)}>
+                      <ClipboardPaste className="h-4 w-4" /> Paste many questions
+                    </Button>
                   </div>
                 )}
               </section>
             );
           })}
 
-          <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-              <Label htmlFor="change-note">What changed in this version (shown in the version history)</Label>
-              <textarea
-                id="change-note"
-                rows={2}
-                className={textareaClass}
-                value={changeNote}
-                onChange={(e) => {
-                  setChangeNote(e.target.value);
-                  setDirty(true);
-                  setSaveState("unsaved");
-                }}
-              />
+          <div className={`${panelClass} space-y-2 p-4`}>
+            <Label htmlFor="change-note">What changed in this version (shown in the version history)</Label>
+            <textarea
+              id="change-note"
+              rows={2}
+              className={textareaClass}
+              value={changeNote}
+              onChange={(e) => {
+                setChangeNote(e.target.value);
+                revision.current += 1;
+                setDirty(true);
+                setSaveState("unsaved");
+              }}
+            />
           </div>
         </main>
 
-        {/* ---------- live phone preview ---------- */}
-        {showPreview && <PhonePreview definition={def} onHide={togglePreview} />}
+        {/* ---------- right: settings or preview (small screens: opens over the form) ---------- */}
+        <aside
+          ref={panel}
+          aria-label="Settings and preview"
+          className={`${panelClass} ${sidePanelClass} ${panelOpen ? "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[75dvh] max-lg:overflow-y-auto max-lg:rounded-b-none max-lg:shadow-[0_-8px_30px_rgba(3,30,45,0.25)]" : "max-lg:hidden"}`}
+        >
+          <div className="sticky top-0 z-10 flex items-center border-b bg-white px-2">
+            {(["settings", "preview"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={tab === t}
+                onClick={() => setTab(t)}
+                className={`-mb-px border-b-2 px-3 py-2.5 text-sm font-semibold ${tab === t ? "border-primary text-primary" : "border-transparent text-slate-500 hover:text-slate-800"}`}
+              >
+                {t === "settings" ? "Settings" : "Preview"}
+              </button>
+            ))}
+            <span className="flex-1" />
+            <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Close" onClick={() => setPanelOpen(false)}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+
+          {tab === "preview" ? (
+            <LivePreview definition={def} />
+          ) : !selected ? (
+            <div className="px-6 py-14 text-center text-sm text-slate-500">
+              <MousePointerClick className="mx-auto mb-2 h-7 w-7 text-slate-400" aria-hidden />
+              Click a question or a section to change its settings here.
+            </div>
+          ) : (
+            <div className="space-y-4 p-4">
+              <p className="text-xs font-semibold text-slate-500">{selected.kind === "section" ? "Section" : FIELD_TYPE_LABEL[selected.field.type]}</p>
+              {selected.kind === "section" ? (
+                <SectionSettings
+                  key={selected.section.key}
+                  section={selected.section}
+                  focusTitle={justAdded === selected.section.key}
+                  conditionSources={sourcesBefore(selected.si, 0)}
+                  onChange={(patch) => update((d) => void Object.assign(d.sections[selected.si], patch), `s:${selected.section.key}:${Object.keys(patch)}`)}
+                />
+              ) : (
+                <FieldSettings
+                  key={selected.field.key}
+                  field={selected.field}
+                  focusText={justAdded === selected.field.key}
+                  conditionSources={sourcesBefore(selected.si, selected.fi)}
+                  onChange={(patch) => update((d) => void Object.assign(d.sections[selected.si].fields[selected.fi], patch), `q:${selected.field.key}:${Object.keys(patch)}`)}
+                />
+              )}
+            </div>
+          )}
+        </aside>
       </div>
 
       {/* ---------- dialogs ---------- */}
-      {advanced && (
-        <FieldEditorDialog
-          field={advanced.field}
-          isNew={advanced.fieldIndex === null}
-          takenKeys={allFieldKeys(def)}
-          conditionSources={sourcesBefore(advanced.sectionIndex, advanced.fieldIndex ?? def.sections[advanced.sectionIndex].fields.length)}
-          onClose={() => setAdvanced(null)}
-          onSave={(f) => {
-            update((d) => {
-              const fields = d.sections[advanced.sectionIndex].fields;
-              if (advanced.fieldIndex === null) fields.push(f);
-              else fields[advanced.fieldIndex] = f;
-            });
-            setSelected(f.key);
-            setAdvanced(null);
-          }}
-        />
-      )}
-
-      {sectionEdit && (
-        <SectionDialog
-          section={sectionEdit.section}
-          isNew={sectionEdit.index === null}
-          conditionSources={sourcesBefore(sectionEdit.index ?? def.sections.length, 0)}
-          onClose={() => setSectionEdit(null)}
-          onSave={(s) => {
-            update((d) => {
-              if (sectionEdit.index === null) {
-                s.key = keyFromLabel(s.title, new Set(d.sections.map((x) => x.key)), "section");
-                d.sections.push(s);
-              } else d.sections[sectionEdit.index] = s;
-            });
-            if (sectionEdit.index === null) setTimeout(() => jumpTo(`s-${s.key}`), 50);
-            setSectionEdit(null);
-          }}
-        />
-      )}
-
       {pasteInto !== null && (
         <PasteDialog
-          sectionTitle={def.sections[pasteInto]?.title ?? ""}
-          takenKeys={allFieldKeys(def)}
+          sectionTitle={def.sections.find((s) => s.key === pasteInto)?.title ?? ""}
+          takenKeys={takenKeys()}
           onClose={() => setPasteInto(null)}
           onAdd={(fields) => {
-            update((d) => d.sections[pasteInto].fields.push(...fields));
+            fields.forEach((f) => fresh.current.add(f.key));
+            update((d) => d.sections.find((s) => s.key === pasteInto)?.fields.push(...fields));
             toast.success(`${fields.length} question${fields.length === 1 ? "" : "s"} added.`);
             setPasteInto(null);
           }}
@@ -556,164 +726,101 @@ export function FormEditor({ form, canPublish, onExit }: Props) {
   );
 }
 
-/* =================== one question: compact row, or edited in place =================== */
-function QuestionItem({
+/* =================== rows in the middle =================== */
+/** What is special about a question or section, and what is missing. */
+function Tags({ condition, issues, noAmharic, children }: { condition?: string; issues: string[]; noAmharic: boolean; children?: React.ReactNode }) {
+  return (
+    <span className="mt-1 flex flex-wrap gap-1 text-[11px] empty:hidden">
+      {children}
+      {condition && (
+        <span className="flex max-w-full items-center gap-1 rounded bg-violet-50 px-1.5 py-0.5 text-violet-800">
+          <GitBranch className="h-3 w-3 shrink-0" aria-hidden /> <span className="truncate">Only when {condition}</span>
+        </span>
+      )}
+      {issues.map((i) => (
+        <span key={i} className="rounded bg-red-100 px-1.5 py-0.5 font-medium text-red-800">
+          {i}
+        </span>
+      ))}
+      {noAmharic && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">Amharic missing</span>}
+    </span>
+  );
+}
+
+function RowActions({ what, isFirst, isLast, onDuplicate, onMove, onDelete }: { what: "question" | "section"; isFirst: boolean; isLast: boolean; onDuplicate: () => void; onMove: (dir: -1 | 1) => void; onDelete: () => void }) {
+  const button = (label: string, Icon: LucideIcon, onClick: () => void, disabled = false, tone = "text-slate-500") => (
+    <Button variant="ghost" size="icon" className={`h-8 w-7 ${tone}`} title={`${label} ${what}`} aria-label={`${label} ${what}`} disabled={disabled} onClick={onClick}>
+      <Icon className="h-3.5 w-3.5" />
+    </Button>
+  );
+  return (
+    <div className="flex shrink-0">
+      {button("Move up", ArrowUp, () => onMove(-1), isFirst)}
+      {button("Move down", ArrowDown, () => onMove(1), isLast)}
+      {button("Duplicate", Copy, onDuplicate)}
+      {button("Delete", Trash2, onDelete, false, "text-red-500 hover:text-red-600")}
+    </div>
+  );
+}
+
+function QuestionRow({
   field: f,
   index,
-  open,
-  isFirst,
-  isLast,
-  onOpen,
-  onChange,
-  onAdvanced,
-  onDuplicate,
-  onMove,
-  onDelete,
+  selected,
+  condition,
+  issues,
+  onSelect,
+  ...actions
 }: {
   field: FormField;
   index: number;
-  open: boolean;
+  selected: boolean;
+  condition?: string;
+  issues: string[];
   isFirst: boolean;
   isLast: boolean;
-  onOpen: () => void;
-  onChange: (patch: Partial<FormField>) => void;
-  onAdvanced: () => void;
+  onSelect: () => void;
   onDuplicate: () => void;
   onMove: (dir: -1 | 1) => void;
   onDelete: () => void;
 }) {
-  const issues = fieldIssues(f);
-  const badges = (
-    <div className="mt-1 flex flex-wrap gap-1">
-      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{FIELD_TYPE_LABEL[f.type]}</span>
-      {f.options?.length ? (
-        <span className="max-w-full truncate rounded bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-500">{f.options.map((o) => o.label || "…").join(" / ")}</span>
-      ) : null}
-      {f.type === "file" && (
-        <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-500">
-          {(f.accept || ["document"]).map((k) => (k === "document" ? "PDF" : "JPG/PNG")).join(", ")} · {f.max_size_mb ?? 5} MB · {f.max_files ?? 1} file{(f.max_files ?? 1) === 1 ? "" : "s"}
-        </span>
-      )}
-      {f.show_if && (
-        <span className="flex items-center gap-1 rounded bg-violet-50 px-1.5 py-0.5 text-[11px] text-violet-700">
-          <GitBranch className="h-3 w-3" /> only if {f.show_if.field} = {f.show_if.in.join(" / ")}
-        </span>
-      )}
-      {issues.map((i) => (
-        <span key={i} className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
-          {i}
-        </span>
-      ))}
-    </div>
-  );
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        id={`q-${f.key}`}
-        onClick={onOpen}
-        className={`flex w-full scroll-mt-28 items-start gap-3 rounded-lg border px-3 py-2.5 text-left hover:border-primary/40 ${issues.length ? "border-amber-300 bg-amber-50/40" : "border-slate-200"}`}
-      >
-        <span className="w-6 shrink-0 pt-0.5 text-right text-xs text-slate-400">{index}.</span>
-        <span className="min-w-0 flex-1 text-sm">
+  const Icon = TYPE_ICON[f.type];
+  return (
+    <div
+      id={`q-${f.key}`}
+      className={`flex scroll-mt-40 items-start gap-1 rounded-lg border pr-1 ${selected ? "border-primary bg-primary/5 ring-1 ring-primary" : issues.length ? "border-red-300" : "border-slate-200 hover:border-primary/40"}`}
+    >
+      <button type="button" aria-pressed={selected} onClick={onSelect} className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+        <span className="min-w-0 flex-1">
           <span className="text-slate-900">
-            {f.label || f.label_am || <em className="text-slate-400">New question</em>}
-            {f.required && <span className="ml-1 text-red-500">*</span>}
+            <span className="mr-1 text-slate-500">{index}.</span>
+            {f.label || f.label_am || <em className="text-slate-500">New question</em>}
+            {f.required && (
+              <span className="ml-1 text-red-600" title="Answer required">
+                *
+              </span>
+            )}
           </span>
           {f.label && f.label_am && (
             <span lang="am" className="block text-xs text-slate-500">
               {f.label_am}
             </span>
           )}
-          {badges}
+          <Tags condition={condition} issues={issues} noAmharic={missingAmharic(f)}>
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">{FIELD_TYPE_LABEL[f.type]}</span>
+            {f.options?.some((o) => o.label || o.label_am) && <span className="max-w-full truncate rounded bg-slate-50 px-1.5 py-0.5 text-slate-500">{f.options.map((o) => o.label || o.label_am || "…").join(" / ")}</span>}
+            {f.type === "file" && (
+              <span className="rounded bg-slate-50 px-1.5 py-0.5 text-slate-500">
+                {(f.accept || ["document"]).map((k) => (k === "document" ? "PDF" : "JPG/PNG")).join(", ")} · {f.max_size_mb ?? 5} MB · {f.max_files ?? 1} file{(f.max_files ?? 1) === 1 ? "" : "s"}
+              </span>
+            )}
+          </Tags>
         </span>
       </button>
-    );
-  }
-
-  return (
-    <div id={`q-${f.key}`} className="scroll-mt-28 space-y-3 rounded-lg border-2 border-primary bg-white p-3">
-      <div className="flex flex-wrap items-center gap-1">
-        <span className="w-6 text-right text-xs text-slate-400">{index}.</span>
-        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{FIELD_TYPE_LABEL[f.type]}</span>
-        <span className="flex-1" />
-        <Button variant="ghost" size="sm" className="gap-1" onClick={onAdvanced}>
-          <Settings2 className="h-4 w-4" /> More options
-        </Button>
-        <Button variant="ghost" size="icon" aria-label="Duplicate question" onClick={onDuplicate}>
-          <Copy className="h-4 w-4" />
-        </Button>
-        <Button variant="ghost" size="icon" aria-label="Move up" disabled={isFirst} onClick={() => onMove(-1)}>
-          <ArrowUp className="h-4 w-4" />
-        </Button>
-        <Button variant="ghost" size="icon" aria-label="Move down" disabled={isLast} onClick={() => onMove(1)}>
-          <ArrowDown className="h-4 w-4" />
-        </Button>
-        <Button variant="ghost" size="icon" aria-label="Delete question" onClick={onDelete}>
-          <Trash2 className="h-4 w-4 text-red-500" />
-        </Button>
-        <Button variant="ghost" size="icon" aria-label="Close" onClick={onOpen}>
-          <X className="h-4 w-4" />
-        </Button>
+      <div className="pt-1">
+        <RowActions what="question" {...actions} />
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-xs font-medium text-slate-600">
-          Question (English)
-          <textarea autoFocus rows={2} className={textareaClass} value={f.label ?? ""} onChange={(e) => onChange({ label: e.target.value })} />
-        </label>
-        <label lang="am" className="space-y-1 text-xs font-medium text-slate-600">
-          ጥያቄ (አማርኛ)
-          <textarea rows={2} className={textareaClass} value={f.label_am ?? ""} onChange={(e) => onChange({ label_am: e.target.value })} />
-        </label>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-        <label className="flex items-center gap-2">
-          <input type="checkbox" className="h-4 w-4 accent-primary" checked={!!f.required} onChange={(e) => onChange({ required: e.target.checked })} />
-          Answer required
-        </label>
-        {f.type === "number" && (
-          <label className="flex items-center gap-2">
-            Unit
-            <Input className="h-8 w-32" value={f.unit ?? ""} onChange={(e) => onChange({ unit: e.target.value })} />
-          </label>
-        )}
-        <button type="button" className="text-primary hover:underline" onClick={onAdvanced}>
-          {f.show_if ? "Edit condition…" : "+ Show only when…"}
-        </button>
-      </div>
-      {badges}
-    </div>
-  );
-}
-
-/* =================== quick add =================== */
-const QUICK_TYPES: { type: FieldType; label: string }[] = [
-  { type: "text", label: "Text" },
-  { type: "long_text", label: "Long text" },
-  { type: "number", label: "Number" },
-  { type: "date", label: "Date" },
-  { type: "email", label: "Email" },
-  { type: "phone", label: "Phone" },
-  { type: "select", label: "One choice" },
-  { type: "checkboxes", label: "Several choices" },
-  { type: "file", label: "File upload" },
-  { type: "consent", label: "Agreement" },
-];
-
-function QuickAddBar({ onAdd, onPaste }: { onAdd: (t: FieldType) => void; onPaste: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2">
-      <span className="text-xs text-slate-500">Add:</span>
-      {QUICK_TYPES.map((q) => (
-        <button key={q.type} type="button" onClick={() => onAdd(q.type)} className="h-8 rounded-full border border-slate-300 px-3 text-xs text-slate-700 hover:bg-slate-50">
-          + {q.label}
-        </button>
-      ))}
-      <span className="flex-1" />
-      <Button variant="secondary" size="sm" className="gap-1" onClick={onPaste}>
-        <ClipboardPaste className="h-4 w-4" /> Paste many
-      </Button>
     </div>
   );
 }
@@ -800,27 +907,22 @@ function PasteDialog({ sectionTitle, takenKeys, onAdd, onClose }: { sectionTitle
   );
 }
 
-/* =================== live phone preview =================== */
-function PhonePreview({ definition, onHide }: { definition: FormDefinition; onHide: () => void }) {
+/* =================== live preview =================== */
+function LivePreview({ definition }: { definition: FormDefinition }) {
   const [language, setLanguage] = useState<Language>("am");
   const [answers, setAnswers] = useState<Answers>({});
   return (
-    <aside aria-label="Live preview" className="mx-auto w-full max-w-[360px] space-y-2 lg:col-span-2 xl:sticky xl:top-24 xl:col-span-1">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-        <span className="font-semibold">Live preview</span>
-        <select aria-label="Language" className="h-7 rounded border px-1" value={language} onChange={(e) => setLanguage(e.target.value as Language)}>
+    <div className="space-y-3 bg-slate-50 p-3">
+      <label className="flex items-center gap-2 text-xs text-slate-600">
+        Language
+        <select className="h-8 rounded-md border bg-white px-2 text-sm" value={language} onChange={(e) => setLanguage(e.target.value as Language)}>
           <option value="am">አማርኛ</option>
           <option value="en">English</option>
         </select>
-        <span className="flex-1" />
-        <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={onHide}>
-          <X className="h-3.5 w-3.5" /> Hide
-        </Button>
-      </div>
-      <div className="h-[680px] overflow-y-auto rounded-[2rem] border-[10px] border-slate-900 bg-slate-50 p-2">
-        <FormRenderer definition={definition} answers={answers} onChange={(k, v) => setAnswers((a) => ({ ...a, [k]: v }))} language={language} previewMode />
-      </div>
-    </aside>
+        <span className="ml-auto">Try it: nothing is sent</span>
+      </label>
+      <FormRenderer definition={definition} answers={answers} onChange={(k, v) => setAnswers((a) => ({ ...a, [k]: v }))} language={language} previewMode />
+    </div>
   );
 }
 
