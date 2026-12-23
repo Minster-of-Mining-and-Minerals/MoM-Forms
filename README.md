@@ -15,25 +15,25 @@ follow the responses and export them to Excel. Amharic and English.
 | `frontend/` | Web app: Next.js 16, React 19, next-auth, next-intl (en/am) |
 | `docker-compose.yml` | Database + API + web app |
 
-## Run with Docker
+## Deploy and update (Docker)
+
+On the server, in the project folder:
 
 ```bash
-cp .env.example .env        # fill in every "change-me" value
-docker compose up -d --build
+./deploy.sh
 ```
 
-- The web app listens on `FRONTEND_PORT` (default 3000). Put nginx (HTTPS) in front of it.
+It gets the latest code from GitHub, backs up, builds, restarts and checks the site. The first run makes `.env` with new random
+secrets. To publish a change: push it to GitHub, then run `./deploy.sh` on the server.
+
+- The web app listens on `127.0.0.1:FRONTEND_PORT` (3002 on the server); nginx (HTTPS) forwards to it. The API and the database have no
+  port on the host.
 - On first start the backend creates the tables, the roles and permissions, the first admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD`)
   and the volunteer form. Each seed runs only once. Sign in and change the admin password.
 - Data is kept in the volumes `mf_pgdata` (database), `mf_storage` (uploaded documents) and `mf_uploads` (profile photos).
   **Never run `docker compose down -v`**: it deletes them.
-
-Backup:
-
-```bash
-docker compose exec -T postgres pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc > backup-$(date +%F).dump
-docker run --rm -v mom-forms_mf_storage:/data -v "$PWD":/out alpine tar czf /out/storage-$(date +%F).tgz -C /data .
-```
+- `./backup.sh` saves the database and the uploaded files to `backups/` (kept 14 days). They hold personal data: keep them private, and
+  keep a copy on another machine.
 
 ## Run without Docker (development)
 
