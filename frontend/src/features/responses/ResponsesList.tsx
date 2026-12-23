@@ -1,0 +1,237 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { toast } from "sonner";
+import { ChevronLeft, ChevronRight, Download, Paperclip, Search, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import Loading01 from "@/features/template/component/Loading/Loading01";
+import { SortTh, useUrlSort } from "@/components/common/sorting";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useGetFormsQuery } from "@/redux/api/formApi";
+import { useGetSubmissionsQuery } from "@/redux/api/submissionApi";
+import { shownValue } from "@/features/forms/component/FormRenderer";
+import { formatDateTime } from "@/utils/date";
+import { downloadProtected } from "@/utils/authDownload";
+
+/** Columns shown in the table (the rest are in the detail page and the Excel file). */
+const TABLE_TYPES = new Set(["text", "phone", "email", "select", "number"]);
+const MAX_COLUMNS = 6;
+const LIMIT = 25;
+
+export default function ResponsesList() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const { check } = usePermissions();
+  const canExport = check({ allPermissions: ["SUBMISSIONS:EXPORT"] });
+
+  const { data: forms, isLoading: formsLoading } = useGetFormsQuery();
+  // Default: the form with the most responses
+  const busiest = forms?.length ? [...forms].sort((x, y) => (y.submission_count ?? 0) - (x.submission_count ?? 0))[0].form_id : "";
+  const formId = params.get("form") || busiest;
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const from = params.get("from") || "";
+  const to = params.get("to") || "";
+  const search = params.get("search") || "";
+  const filters = useMemo(() => {
+    const out: Record<string, string> = {};
+    params.forEach((v, k) => {
+      if (k.startsWith("a.") && v) out[k] = v;
+    });
+    return out;
+  }, [params]);
+  const { sort, toggle, query: sortQuery } = useUrlSort();
+
+  const [searchBox, setSearchBox] = useState(search);
+  useEffect(() => setSearchBox(search), [search]);
+
+  const setParams = (changes: Record<string, string | null>, keepPage = false) => {
+    const p = new URLSearchParams(params.toString());
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) p.set(k, v);
+      else p.delete(k);
+    }
+    if (!keepPage) p.delete("page");
+    const qs = p.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  // Search as you type, a moment after the last key
+  useEffect(() => {
+    if (searchBox === search) return;
+    const t = setTimeout(() => setParams({ search: searchBox.trim() || null }), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchBox]);
+
+  const query = { form_id: formId, page, limit: LIMIT, search: search || undefined, from: from || undefined, to: to || undefined, ...sortQuery, ...filters };
+  const { data, isFetching, isLoading, isError } = useGetSubmissionsQuery(query, { skip: !formId });
+
+  const questions = data?.questions ?? [];
+  const columns = questions.filter((q) => TABLE_TYPES.has(q.type)).slice(0, MAX_COLUMNS);
+  const selectQuestions = questions.filter((q) => q.type === "select" || q.type === "checkboxes");
+  const filtering = !!(search || from || to || Object.keys(filters).length);
+
+  const [exporting, setExporting] = useState(false);
+  const exportXlsx = async () => {
+    setExporting(true);
+    try {
+      const p = new URLSearchParams();
+      for (const [k, v] of Object.entries(query)) if (v !== undefined && k !== "page" && k !== "limit") p.set(k, String(v));
+      const form = forms?.find((f) => f.form_id === formId);
+      await downloadProtected(`/submissions/export?${p}`, `${form?.slug || "responses"}.xlsx`);
+    } catch (e: any) {
+      toast.error(e?.message || "Could not export.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  if (formsLoading) return <Loading01 />;
+  if (!forms?.length) {
+    return (
+      <div className="rounded-xl border border-dashed p-10 text-center text-slate-600">
+        No forms yet. <Link href="/forms" className="font-medium text-primary underline">Create a form</Link> first.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-bold text-primary">Responses</h1>
+          <p className="text-sm text-slate-600">
+            {data ? (
+              filtering ? (
+                <>
+                  {data.total} of {data.totals.all} responses match
+                </>
+              ) : (
+                <>{data.totals.all} responses</>
+              )
+            ) : (
+              " "
+            )}
+          </p>
+        </div>
+        {canExport && (
+          <Button className="gap-2" onClick={exportXlsx} disabled={exporting || !data?.total}>
+            <Download className="h-4 w-4" /> {exporting ? "Preparing…" : filtering ? "Export these to Excel" : "Export to Excel"}
+          </Button>
+        )}
+      </div>
+
+      {/* ---------- filters ---------- */}
+      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          Form
+          <select className="block h-9 w-56 rounded-md border border-input bg-white px-2 text-sm text-slate-900" value={formId} onChange={(e) => router.replace(`${pathname}?form=${e.target.value}`)}>
+            {forms.map((f) => (
+              <option key={f.form_id} value={f.form_id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="min-w-[220px] flex-1 space-y-1 text-xs font-medium text-slate-600">
+          Search
+          <span className="relative block">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+            <Input className="pl-8" placeholder="Name, phone, email, reference…" value={searchBox} onChange={(e) => setSearchBox(e.target.value)} />
+          </span>
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          From
+          <Input type="date" className="w-40" value={from} onChange={(e) => setParams({ from: e.target.value || null })} />
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          To
+          <Input type="date" className="w-40" value={to} onChange={(e) => setParams({ to: e.target.value || null })} />
+        </label>
+        {selectQuestions.map((q) => (
+          <label key={q.key} className="space-y-1 text-xs font-medium text-slate-600">
+            {q.label || q.label_am}
+            <select className="block h-9 max-w-[220px] rounded-md border border-input bg-white px-2 text-sm text-slate-900" value={filters[`a.${q.key}`] ?? ""} onChange={(e) => setParams({ [`a.${q.key}`]: e.target.value || null })}>
+              <option value="">All</option>
+              {(q.options ?? []).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label || o.label_am}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        {filtering && (
+          <Button variant="ghost" size="sm" className="gap-1" onClick={() => router.replace(`${pathname}?form=${formId}`)}>
+            <X className="h-3.5 w-3.5" /> Clear
+          </Button>
+        )}
+      </div>
+
+      {/* ---------- table ---------- */}
+      {isLoading ? (
+        <Loading01 />
+      ) : isError ? (
+        <p className="p-6 text-center text-red-600">Could not load the responses.</p>
+      ) : !data?.results.length ? (
+        <p className="rounded-xl border border-dashed bg-white p-10 text-center text-slate-500">{filtering ? "No response matches." : "No responses yet."}</p>
+      ) : (
+        <div className={`overflow-x-auto rounded-xl border border-slate-200 bg-white ${isFetching ? "opacity-60" : ""}`}>
+          <table className="w-full text-sm">
+            <thead className="border-b bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600">
+              <tr>
+                <SortTh label="Reference" sortKey="reference_no" sort={sort} onSort={toggle} className="px-3 py-2" />
+                <SortTh label="Submitted" sortKey="submitted_at" sort={sort} onSort={toggle} className="px-3 py-2" />
+                {columns.map((q) => (
+                  <SortTh key={q.key} label={q.label || q.label_am} sortKey={`a.${q.key}`} sort={sort} onSort={toggle} className="px-3 py-2" align={q.type === "number" ? "right" : "left"} />
+                ))}
+                <th className="px-3 py-2" aria-label="Files">
+                  <Paperclip className="h-3.5 w-3.5" />
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {data.results.map((r) => {
+                const href = `/responses/${r.submission_id}`;
+                return (
+                  <tr key={r.submission_id} className="cursor-pointer hover:bg-slate-50" onClick={() => router.push(href)}>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-primary">
+                      <Link href={href} onClick={(e) => e.stopPropagation()}>
+                        {r.reference_no}
+                      </Link>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-slate-600">{formatDateTime(r.submitted_at)}</td>
+                    {columns.map((q) => (
+                      <td key={q.key} className={`max-w-[240px] truncate px-3 py-2 ${q.type === "number" ? "text-right tabular-nums" : ""}`}>
+                        {shownValue(q as any, r.answers[q.key], "en") || <span className="text-slate-300">—</span>}
+                      </td>
+                    ))}
+                    <td className="px-3 py-2 text-slate-500">{r.file_count || ""}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {data && data.totalPages > 1 && (
+        <div className="flex items-center justify-end gap-2 text-sm">
+          <span className="text-slate-600">
+            Page {data.currentPage} of {data.totalPages}
+          </span>
+          <Button variant="outline" size="icon" aria-label="Previous page" disabled={page <= 1} onClick={() => setParams({ page: String(page - 1) }, true)}>
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <Button variant="outline" size="icon" aria-label="Next page" disabled={page >= data.totalPages} onClick={() => setParams({ page: String(page + 1) }, true)}>
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

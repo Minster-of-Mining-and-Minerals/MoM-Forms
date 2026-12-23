@@ -1,0 +1,15 @@
+# Secrets and real data never go into git
+.env
+.env.*
+!.env.example
+backend/storage/
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/logs/*
+!backend/logs/.gitkeep
+backups/
+*.sql
+*.dump
+*.xlsx
+*.csv
+node_modules/

@@ -1,0 +1,6 @@
+{
+  "LocaleSwitcher": {
+    "label": "Language",
+    "locale": "{locale, select, en {English} am {Amharic} other {Unknown}}"
+  }
+}

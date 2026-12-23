@@ -1,0 +1,15 @@
+node_modules
+npm-debug.log
+.env
+.git
+.gitignore
+Dockerfile
+docker-compose.yml
+uploads/*
+!uploads/.gitkeep
+logs/*
+!logs/.gitkeep
+storage/
+
+
+tests

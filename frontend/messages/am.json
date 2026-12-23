@@ -1,0 +1,6 @@
+{
+  "LocaleSwitcher": {
+    "label": "ቋንቋ",
+    "locale": "{locale, select, en {እንግሊዝኛ} am {አማርኛ} other {ያልታወቀ}}"
+  }
+}
