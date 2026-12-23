@@ -5,81 +5,40 @@ import { routing } from "./i18n/routing";
 const intlMiddleware = createMiddleware(routing);
 
 // The form pages (/f/<id>, and /register/<form> from before short IDs) are open to everyone
-const isPublicPath = (p: string) => /^\/(f|register)(\/|$)/.test(p);
-const publicRoutes = [
-  "/",
-  "/login",
-  "/forgot-password",
+const isFormPath = (p: string) => /^\/(f|register)(\/|$)/.test(p);
+const publicRoutes = ["/", "/login", "/forgot-password"];
+
+// The sign-in cookie; a long one is split in parts (".0", ".1"), so only the start is compared
+const SESSION_COOKIES = [
+  "next-auth.session-token",
+  "__Secure-next-auth.session-token",
+  "authjs.session-token",
+  "__Secure-authjs.session-token",
 ];
-const authRoutes = ["/login"];
 
 export default function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  // Apply intl middleware first
-
-  const intlResponse = intlMiddleware(req);
-
-  // Get locale
-  const locale =
-    routing.locales.find((l) => pathname.startsWith(`/${l}`)) ??
-    routing.defaultLocale;
+  const locale = routing.locales.find((l) => pathname === `/${l}` || pathname.startsWith(`/${l}/`)) ?? routing.defaultLocale;
 
   // Strip the locale prefix and any trailing slash so "/en/login/" matches "/login"
-  const pathnameWithoutLocale =
-    pathname.replace(new RegExp(`^/${locale}(?=/|$)`), "").replace(/\/+$/, "") || "/";
+  const path = pathname.replace(new RegExp(`^/${locale}(?=/|$)`), "").replace(/\/+$/, "") || "/";
 
-  // 🔥 FIXED: Check for ANY cookie that starts with session token patterns
-  const allCookies = req.cookies.getAll();
+  const isPublic = publicRoutes.includes(path) || isFormPath(path);
+  const hasSession = req.cookies.getAll().some((c) => SESSION_COOKIES.some((name) => c.name.startsWith(name)));
 
-  // Look for any cookie that starts with these prefixes (handles chunked cookies)
-  let hasSessionToken = false;
-
-  for (const cookie of allCookies) {
-    if (
-      cookie.name.startsWith("next-auth.session-token") ||
-      cookie.name.startsWith("__Secure-next-auth.session-token") ||
-      cookie.name.startsWith("authjs.session-token") ||
-      cookie.name.startsWith("__Secure-authjs.session-token")
-    ) {
-      hasSessionToken = true;
-      break;
-    }
+  // Not signed in: every other address, admin pages too, is "page not found". Nothing sends a
+  // visitor to the login page; staff open /login themselves. (/<locale> is the not-found page.)
+  if (!isPublic && !hasSession) {
+    return NextResponse.rewrite(new URL(`/${locale}`, req.url));
   }
 
-  const isPublicRoute = publicRoutes.includes(pathnameWithoutLocale) || isPublicPath(pathnameWithoutLocale);
-  const isAuthRoute = authRoutes.includes(pathnameWithoutLocale);
-
-  // console.log("🔐 MIDDLEWARE DEBUG:");
-  // console.log("  Path:", pathnameWithoutLocale);
-  // console.log(
-  //   "  Found cookies:",
-  //   allCookies.map((c) => c.name),
-  // );
-  // console.log("  Has session token:", hasSessionToken);
-  // console.log("  Is public route:", isPublicRoute);
-
-  // 🔐 Rule 1: If logged in and trying to access login page, redirect to dashboard
-  // Removed to prevent infinite redirect loops when cookies exist but session is invalid.
-  // The login page itself will handle redirection if a valid session is found.
-  // if (isAuthRoute && hasSessionToken) {
-  //   return NextResponse.redirect(new URL(`/${locale}/dashboard`, req.url));
-  // }
-
-  // 🔒 Rule 2: If NOT logged in and trying to access protected route, redirect to login
-  if (!isPublicRoute && !hasSessionToken) {
-    // console.log("  Redirecting unauthenticated user to login");
-    const loginUrl = new URL(`/${locale}/login`, req.url);
-    // Use the full pathname, not pathnameWithoutLocale
-    loginUrl.searchParams.set("callbackUrl", req.nextUrl.pathname);
-    return NextResponse.redirect(loginUrl);
-  }
-
-  // ✅ Allow access
-  return intlResponse;
+  return intlMiddleware(req);
 }
 
 export const config = {
   matcher: [
     "/((?!_next/static|_next/image|favicon.ico|api|.*\\..*).*)",
+    // Pages with a dot in the address too (/en/forms/a.b); no files are served under these
+    "/(en|am)/:path*",
   ],
 };
