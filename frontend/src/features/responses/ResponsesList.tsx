@@ -15,6 +15,7 @@ import { useGetSubmissionsQuery } from "@/redux/api/submissionApi";
 import { shownValue } from "@/features/forms/component/FormRenderer";
 import { formatDateTime } from "@/utils/date";
 import { downloadProtected } from "@/utils/authDownload";
+import FileViewer from "./FileViewer";
 
 /** Columns shown in the table (the rest are in the detail page and the Excel file). */
 const TABLE_TYPES = new Set(["text", "phone", "email", "select", "number"]);
@@ -75,6 +76,7 @@ export default function ResponsesList() {
   const selectQuestions = questions.filter((q) => q.type === "select" || q.type === "checkboxes");
   const filtering = !!(search || from || to || Object.keys(filters).length);
 
+  const [viewing, setViewing] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const exportXlsx = async () => {
     setExporting(true);
@@ -182,23 +184,21 @@ export default function ResponsesList() {
       ) : (
         <div className={`overflow-x-auto rounded-xl border border-slate-200 bg-white ${isFetching ? "opacity-60" : ""}`}>
           <table className="w-full text-sm">
-            <thead className="border-b bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600">
+            <thead className="bg-primary text-left text-xs uppercase tracking-wide text-white">
               <tr>
                 <SortTh label="Reference" sortKey="reference_no" sort={sort} onSort={toggle} className="px-3 py-2" />
                 <SortTh label="Submitted" sortKey="submitted_at" sort={sort} onSort={toggle} className="px-3 py-2" />
                 {columns.map((q) => (
                   <SortTh key={q.key} label={q.label || q.label_am} sortKey={`a.${q.key}`} sort={sort} onSort={toggle} className="px-3 py-2" align={q.type === "number" ? "right" : "left"} />
                 ))}
-                <th className="px-3 py-2" aria-label="Files">
-                  <Paperclip className="h-3.5 w-3.5" />
-                </th>
+                <th className="sticky right-0 bg-primary px-3 py-2">Files</th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {data.results.map((r) => {
                 const href = `/responses/${r.submission_id}`;
                 return (
-                  <tr key={r.submission_id} className="cursor-pointer hover:bg-slate-50" onClick={() => router.push(href)}>
+                  <tr key={r.submission_id} className="group cursor-pointer hover:bg-slate-50" onClick={() => router.push(href)}>
                     <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-primary">
                       <Link href={href} onClick={(e) => e.stopPropagation()}>
                         {r.reference_no}
@@ -210,7 +210,21 @@ export default function ResponsesList() {
                         {shownValue(q as any, r.answers[q.key], "en") || <span className="text-slate-300">—</span>}
                       </td>
                     ))}
-                    <td className="px-3 py-2 text-slate-500">{r.file_count || ""}</td>
+                    {/* Not part of the row's link: a click here opens the documents over the table */}
+                    <td className="sticky right-0 bg-white px-3 py-1 group-hover:bg-slate-50" onClick={(e) => r.file_count > 0 && e.stopPropagation()}>
+                      {r.file_count > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setViewing(r.submission_id)}
+                          aria-label={`View the documents of ${r.reference_no}`}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-primary hover:border-primary hover:bg-primary/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                          <Paperclip className="h-3.5 w-3.5" aria-hidden /> View{r.file_count > 1 && ` (${r.file_count})`}
+                        </button>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -232,6 +246,8 @@ export default function ResponsesList() {
           </Button>
         </div>
       )}
+
+      {viewing && <FileViewer submissionId={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }

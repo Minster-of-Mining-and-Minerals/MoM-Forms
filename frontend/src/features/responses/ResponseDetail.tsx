@@ -12,7 +12,8 @@ import { useGetSubmissionQuery } from "@/redux/api/submissionApi";
 import { FormFilesApi, FormFilesContext, FormRenderer } from "@/features/forms/component/FormRenderer";
 import { Language } from "@/features/forms/component/formLogic";
 import { formatDateTime } from "@/utils/date";
-import { downloadProtected, openProtected } from "@/utils/authDownload";
+import { downloadProtected } from "@/utils/authDownload";
+import FileViewer from "./FileViewer";
 
 const sizeText = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
@@ -22,11 +23,12 @@ export default function ResponseDetail() {
   const { data: s, isLoading, isError } = useGetSubmissionQuery(submissionId, { skip: !submissionId });
   useBreadcrumbTitleEffect(s?.reference_no, submissionId);
   const [language, setLanguage] = useState<Language>("en");
+  const [viewing, setViewing] = useState<string | null>(null);
 
   const filesApi: FormFilesApi = useMemo(
     () => ({
       files: Object.fromEntries((s?.files ?? []).map((f) => [f.file_id, f])),
-      open: (id) => openProtected(`/submissions/files/${id}`).catch((e) => toast.error(e?.message || "Could not open the file.")),
+      open: setViewing,
     }),
     [s],
   );
@@ -101,6 +103,8 @@ export default function ResponseDetail() {
           </section>
         </aside>
       </div>
+
+      {viewing && <FileViewer submissionId={s.submission_id} fileId={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }

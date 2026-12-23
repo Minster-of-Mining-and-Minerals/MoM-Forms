@@ -35,19 +35,3 @@ export async function downloadProtected(path: string, fallbackName: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
-
-/** Open a protected file in a new tab (PDF and pictures). */
-export async function openProtected(path: string) {
-  // Open the tab first, so the browser doesn't block it as a pop-up
-  const tab = window.open("", "_blank");
-  try {
-    const { blob } = await fetchProtected(path);
-    const url = URL.createObjectURL(blob);
-    if (tab) tab.location.href = url;
-    else window.location.href = url;
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch (e) {
-    tab?.close();
-    throw e;
-  }
-}
