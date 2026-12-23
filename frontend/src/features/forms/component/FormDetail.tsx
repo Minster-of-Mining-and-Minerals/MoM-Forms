@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
 import { QRCodeCanvas } from "qrcode.react";
-import { ArrowLeft, Copy, Download, Edit, ExternalLink, Inbox, Pause, Play, Power, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Edit, ExternalLink, Power, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,11 +20,13 @@ import {
   useGetFormVersionQuery,
   useUpdateFormMutation,
 } from "@/redux/api/formApi";
-import { FORM_STATE_LABEL, FormDetail as FormDetailType, FormSettings, VERSION_STATUS_LABEL } from "@/redux/types/form";
+import { FormDetail as FormDetailType, FormSettings, VERSION_STATUS_LABEL } from "@/redux/types/form";
+import { copyText } from "@/utils/copyText";
 import { formatDate, formatDateTime } from "@/utils/date";
 import { FormEditor } from "./FormEditor";
 import { FormRenderer } from "./FormRenderer";
 import { textareaClass } from "./FormEditorParts";
+import { stripText } from "./formsListLogic";
 import { Language } from "./formLogic";
 
 type Tab = "settings" | "questions" | "versions";
@@ -59,7 +61,8 @@ export default function FormDetail() {
     return <FormEditor key={form.draft.version_id} form={form} canPublish={canPublish} onExit={() => setEditing(false)} />;
   }
 
-  const state = FORM_STATE_LABEL[form.state];
+  const strip = stripText(form);
+  const isPublic = form.state === "open" || form.state === "not_open_yet";
   const publicUrl = typeof window !== "undefined" ? `${window.location.origin}/f/${form.slug}` : `/f/${form.slug}`;
 
   const edit = async () => {
@@ -73,7 +76,13 @@ export default function FormDetail() {
     setEditing(true);
   };
 
+  const copy = async () => {
+    if (await copyText(publicUrl)) toast.success("Link copied.");
+    else toast.error("Could not copy. Select the link and copy it.");
+  };
+
   const setAccepting = async (accepting: boolean) => {
+    if (!accepting && !window.confirm(`Close “${form.name}” now? Its link will show “page not found” until you reopen it.`)) return;
     try {
       await updateForm({ id: form.form_id, data: { accepting } }).unwrap();
       toast.success(accepting ? "The form is open again (within the dates)." : "Form closed. Its link now shows “page not found”.");
@@ -101,50 +110,64 @@ export default function FormDetail() {
 
   return (
     <div className="space-y-4">
-      {/* ---------- header ---------- */}
-      <div className="flex flex-wrap items-start gap-3">
-        <Button variant="outline" size="icon" onClick={() => router.push("/forms")} aria-label="Back to forms">
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-bold text-primary">{form.name}</h1>
-          {form.name_am && (
-            <p lang="am" className="text-sm text-slate-600">
-              {form.name_am}
+      <Link href="/forms" className="inline-flex items-center gap-1.5 rounded text-sm font-semibold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <ArrowLeft className="h-4 w-4" /> Back to forms
+      </Link>
+
+      {/* ---------- header: starts with the same strip as the form's row on the Forms page ---------- */}
+      <header className="grid overflow-hidden rounded-2xl bg-primary text-white sm:grid-cols-[150px_minmax(0,1fr)]">
+        <p className="flex items-baseline justify-center gap-2 bg-black/25 px-3 py-3 text-center sm:flex-col sm:items-center sm:gap-0.5">
+          <strong className={`leading-none text-golden-bright ${strip.number ? "text-4xl tabular-nums sm:text-6xl" : "text-2xl"}`}>{strip.big}</strong>
+          <span>{strip.small}</span>
+        </p>
+        <div className="space-y-4 p-5 sm:px-6">
+          <div className="flex items-start justify-between gap-5">
+            <div className="min-w-0">
+              <h1 className="break-words text-xl font-bold leading-snug sm:text-2xl">{form.name}</h1>
+              {form.name_am && (
+                <p lang="am" className="text-slate-200">
+                  {form.name_am}
+                </p>
+              )}
+              <p className="mt-1 text-sm text-slate-200">{headerLine(form)}</p>
+            </div>
+            <p className="shrink-0 text-right">
+              <strong className="block text-4xl leading-none tabular-nums text-golden-bright sm:text-5xl">{form.submission_count}</strong>
+              {form.submission_count === 1 ? "response" : "responses"}
             </p>
-          )}
-          <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-            <span className={`rounded-full px-2 py-0.5 font-semibold ${state.tone}`}>{state.label}</span>
-            {form.published && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">Version {form.published.version_number}</span>}
-            {form.draft && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">Draft v{form.draft.version_number}</span>}
-            {form.code && <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600">{form.code}</span>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {canSeeResponses && (
+              <Button className={goldButton} asChild>
+                <Link href={`/responses?form=${form.form_id}`}>See responses</Link>
+              </Button>
+            )}
+            {canEdit && (
+              <Button className={canSeeResponses ? lineButton : goldButton} onClick={edit} disabled={startingDraft}>
+                {form.draft ? "Continue editing" : "Edit questions"}
+              </Button>
+            )}
+            <Button className={lineButton} onClick={copy}>
+              Copy link
+            </Button>
+            {canEdit && form.published && (isPublic || !form.accepting) && (
+              <Button className={lineButton} onClick={() => setAccepting(!form.accepting)} disabled={saving}>
+                {form.accepting ? "Close now" : "Reopen"}
+              </Button>
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {canSeeResponses && (
-            <Button variant="outline" className="gap-2" asChild>
-              <Link href={`/responses?form=${form.form_id}`}>
-                <Inbox className="h-4 w-4" /> Responses ({form.submission_count})
-              </Link>
-            </Button>
-          )}
-          {canEdit && (
-            <Button className="gap-2" onClick={edit} disabled={startingDraft}>
-              <Edit className="h-4 w-4" /> {form.draft ? "Continue editing" : "Edit questions"}
-            </Button>
-          )}
-        </div>
-      </div>
+      </header>
 
       {/* ---------- tabs ---------- */}
-      <div role="tablist" className="flex gap-1 border-b">
+      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-300">
         {tabs.map((t) => (
           <button
             key={t.key}
             role="tab"
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${tab === t.key ? "border-primary text-primary" : "border-transparent text-slate-500 hover:text-slate-800"}`}
+            className={`shrink-0 border-b-[3px] px-4 py-2.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${tab === t.key ? "border-primary text-primary" : "border-transparent text-slate-600 hover:text-slate-900"}`}
           >
             {t.label}
           </button>
@@ -158,26 +181,10 @@ export default function FormDetail() {
           </div>
           <aside className="space-y-4">
             <PublicLink url={publicUrl} slug={form.slug} published={!!form.published} closed={["closed", "ended", "inactive"].includes(form.state)} />
-            {canEdit && form.published && (
-              <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-                <h2 className="font-semibold text-slate-900">Close or reopen</h2>
-                <p className="text-sm text-slate-600">
-                  {form.accepting ? "People can send the form between the opening and closing times." : "Closed by hand: the link shows “page not found”, whatever the dates."}
-                </p>
-                {form.accepting ? (
-                  <Button variant="outline" className="w-full gap-2" onClick={() => setAccepting(false)} disabled={saving}>
-                    <Pause className="h-4 w-4" /> Close form now
-                  </Button>
-                ) : (
-                  <Button className="w-full gap-2" onClick={() => setAccepting(true)} disabled={saving}>
-                    <Play className="h-4 w-4" /> Reopen form
-                  </Button>
-                )}
-              </section>
-            )}
             {canEdit && (
               <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-                <h2 className="font-semibold text-slate-900">Form status</h2>
+                <h2 className="font-semibold text-primary">Form status</h2>
+                <p className="text-sm text-slate-600">{form.is_active ? "Active: the page follows the dates above and “Close now”." : "Deactivated: the link shows “page not found”, whatever the dates."}</p>
                 <Button
                   variant="outline"
                   className="w-full gap-2"
@@ -210,6 +217,20 @@ export default function FormDetail() {
       {tab === "versions" && <VersionsTab form={form} />}
     </div>
   );
+}
+
+const goldButton = "bg-golden-bright font-semibold text-primary hover:bg-golden-bright/90";
+const lineButton = "border border-white/50 bg-transparent text-white hover:bg-white/10 hover:text-white";
+
+/** The small line under the form's name: its dates, then its version. */
+function headerLine(form: FormDetailType): string {
+  const parts: string[] = [];
+  if (form.state === "not_open_yet") parts.push(`Opens ${formatDateTime(form.opens_at)}.`);
+  const closing = { ended: "Closed", open: "Closes", not_open_yet: "Closes", not_published: "Closes", closed: "Closing date", inactive: "Closing date" }[form.state];
+  if (form.closes_at) parts.push(`${closing} ${formatDateTime(form.closes_at)}.`);
+  if (form.published) parts.push(`Version ${form.published.version_number}${form.draft ? ", with changes not published yet" : ""}.`);
+  if (form.code) parts.push(`Code ${form.code}.`);
+  return parts.join(" ");
 }
 
 /* =================== settings: texts, dates, duplicate rule =================== */
@@ -277,7 +298,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
   return (
     <>
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-        <h2 className="font-semibold text-slate-900">Opening and closing (Ethiopia time)</h2>
+        <h2 className="font-semibold text-primary">Opening and closing (Ethiopia time)</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="fs-opens">Opens</Label>
@@ -324,7 +345,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
       </section>
 
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-        <h2 className="font-semibold text-slate-900">Texts on the form page</h2>
+        <h2 className="font-semibold text-primary">Texts on the form page</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           {field("name", "Name (English) *")}
           {field("name_am", "ስም (አማርኛ)", { am: true })}
@@ -349,14 +370,6 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
 
 /* =================== the public link and its QR code =================== */
 function PublicLink({ url, slug, published, closed }: { url: string; slug: string; published: boolean; closed: boolean }) {
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      toast.success("Link copied.");
-    } catch {
-      toast.error("Could not copy. Select the link and copy it.");
-    }
-  };
   const downloadQr = () => {
     const canvas = document.getElementById("form-qr") as HTMLCanvasElement | null;
     if (!canvas) return;
@@ -367,26 +380,16 @@ function PublicLink({ url, slug, published, closed }: { url: string; slug: strin
   };
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="font-semibold text-slate-900">
-        Public link <span className="ml-1 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-sm text-primary">{slug}</span>
-      </h2>
+      <h2 className="font-semibold text-primary">Public link</h2>
       {closed && <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">The form is closed: the link shows “page not found”.</p>}
       {!published && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Publish the questions first; until then the link shows “not found”.</p>}
-      <p className="break-all rounded-lg bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700">{url}</p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" className="gap-1" onClick={copy}>
-          <Copy className="h-3.5 w-3.5" /> Copy link
-        </Button>
-        <Button variant="outline" size="sm" className="gap-1" asChild>
-          <a href={url} target="_blank" rel="noopener noreferrer">
-            <ExternalLink className="h-3.5 w-3.5" /> Open
-          </a>
-        </Button>
-      </div>
-      <div className="flex flex-col items-center gap-2 border-t pt-3">
-        <QRCodeCanvas id="form-qr" value={url} size={200} marginSize={2} />
-        <Button variant="ghost" size="sm" className="gap-1" onClick={downloadQr}>
-          <Download className="h-3.5 w-3.5" /> Download QR code
+      <div className="flex flex-col items-center gap-3 text-center">
+        <QRCodeCanvas id="form-qr" value={url} size={176} marginSize={1} />
+        <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 break-all rounded font-semibold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          {url.replace(/^https?:\/\//, "")} <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-label="Opens in a new tab" />
+        </a>
+        <Button variant="outline" className="gap-2" onClick={downloadQr}>
+          <Download className="h-4 w-4" /> Save QR code
         </Button>
       </div>
     </section>

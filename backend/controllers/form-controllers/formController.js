@@ -11,10 +11,6 @@ const { validateDefinition, summarizeDefinition, emptyDefinition, allFields } = 
 const { likeContains, escapeLike } = require("../../utils/search");
 const { freeShortId } = require("../../utils/shortId");
 const { windowState } = require("../../services/formWindow");
-const { fillDays } = require("../../utils/dailyCounts");
-const { SYSTEM_TIMEZONE } = require("../../utils/dateTime");
-
-const CHART_DAYS = 14;
 
 const fail = (res, status, message, extra) => res.status(status).json({ success: false, message, ...extra });
 const err = (status, message, extra) => Object.assign(new Error(message), { status, extra });
@@ -102,25 +98,6 @@ const getFormById = async (req, res) => {
     return res.status(200).json({ success: true, data: await loadForm(req.params.id) });
   } catch (error) {
     return handleError(res, error, "Failed to fetch the form.");
-  }
-};
-
-/** Responses on each of 14 days (Ethiopia time): up to today while the form is open, otherwise up to its last response. */
-const getDailyResponses = async (req, res) => {
-  try {
-    const form = await findForm(req.params.id);
-    const hasPublished = (await FormVersion.count({ where: { form_id: form.form_id, status: "published" } })) > 0;
-    const rows = await sequelize.query(
-      `SELECT to_char(submitted_at AT TIME ZONE :tz, 'YYYY-MM-DD') AS day, COUNT(*)::int AS n
-         FROM submissions WHERE form_id = :id GROUP BY 1 ORDER BY 1 DESC LIMIT ${CHART_DAYS}`,
-      { replacements: { tz: SYSTEM_TIMEZONE, id: form.form_id }, type: sequelize.QueryTypes.SELECT },
-    );
-    if (!rows.length) return res.status(200).json({ success: true, data: [] });
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: SYSTEM_TIMEZONE }).format(new Date());
-    const last = windowState(form, hasPublished) === "open" ? today : rows[0].day;
-    return res.status(200).json({ success: true, data: fillDays(new Map(rows.map((r) => [r.day, r.n])), last, CHART_DAYS) });
-  } catch (error) {
-    return handleError(res, error, "Failed to count the responses.");
   }
 };
 
@@ -316,7 +293,6 @@ const publishDraft = async (req, res) => {
 module.exports = {
   getForms,
   getFormById,
-  getDailyResponses,
   getFormVersion,
   createForm,
   updateForm,

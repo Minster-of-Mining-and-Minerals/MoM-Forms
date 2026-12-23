@@ -8,7 +8,6 @@ const { authorize } = require("../../middlewares/authMiddleware");
  * /api/forms (admin)
  *   GET    /                         forms with current + draft version summary
  *   GET    /:id                      form, version list, current and draft definitions
- *   GET    /:id/daily                responses on each of the last 14 days
  *   GET    /:id/versions/:versionId  one version with its definition
  *   POST   /                         new form (empty draft v1)
  *   PUT    /:id                      name, texts, dates, countdown, accepting, duplicate rule, is_active
@@ -50,7 +49,6 @@ const publishSchema = Joi.object({ change_note: Joi.string().trim().max(2000).al
 
 router.get("/", authorize("forms", "read"), c.getForms);
 router.get("/:id", authorize("forms", "read"), c.getFormById);
-router.get("/:id/daily", authorize("forms", "read"), c.getDailyResponses);
 router.get("/:id/versions/:versionId", authorize("forms", "read"), c.getFormVersion);
 router.post("/", authorize("forms", "create"), validate(createFormSchema), c.createForm);
 router.put("/:id", authorize("forms", "update"), validate(updateFormSchema), c.updateForm);

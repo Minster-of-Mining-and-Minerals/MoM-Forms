@@ -118,12 +118,6 @@ export interface FormListItem extends FormSettings {
   draft: { version_id: string; version_number: number; updated_at: string; summary: DefinitionSummary } | null;
 }
 
-/** Responses on one day ("YYYY-MM-DD", Ethiopia time) */
-export interface DailyCount {
-  day: string;
-  count: number;
-}
-
 export interface FormDetail extends Omit<FormListItem, "published" | "draft"> {
   published: FormVersionFull | null;
   draft: FormVersionFull | null;
@@ -174,13 +168,4 @@ export const VERSION_STATUS_LABEL: Record<VersionStatus, string> = {
   draft: "Draft",
   published: "Current",
   retired: "Old version",
-};
-
-export const FORM_STATE_LABEL: Record<FormState, { label: string; tone: string }> = {
-  open: { label: "Open", tone: "bg-green-100 text-green-800" },
-  not_open_yet: { label: "Opens later", tone: "bg-sky-100 text-sky-800" },
-  ended: { label: "Closed (date passed)", tone: "bg-slate-200 text-slate-700" },
-  closed: { label: "Closed", tone: "bg-slate-200 text-slate-700" },
-  not_published: { label: "Not published", tone: "bg-amber-100 text-amber-800" },
-  inactive: { label: "Inactive", tone: "bg-red-100 text-red-800" },
 };
