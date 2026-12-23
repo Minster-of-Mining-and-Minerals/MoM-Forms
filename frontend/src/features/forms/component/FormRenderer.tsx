@@ -187,10 +187,10 @@ function Answer({
       return <Input {...common} type="email" inputMode="email" autoComplete="email" className={inputClass} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder="name@example.com" />;
     case "phone":
       return (
-        <Input {...common} type="tel" inputMode="tel" autoComplete="tel" className={`${inputClass} max-w-xs`} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder="09XX XXX XXX" />
+        <Input {...common} type="tel" inputMode="tel" autoComplete="tel" className={inputClass} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder="09XX XXX XXX" />
       );
     case "date":
-      return <Input {...common} type="date" className={`${inputClass} max-w-56`} value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
+      return <Input {...common} type="date" className={inputClass} value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
     case "number":
       return (
         <div className="flex items-center gap-2">
@@ -198,7 +198,7 @@ function Answer({
             {...common}
             type="number"
             inputMode={f.integer ? "numeric" : "decimal"}
-            className={`${inputClass} max-w-40`}
+            className={inputClass}
             value={value ?? ""}
             min={f.min}
             max={f.max}
