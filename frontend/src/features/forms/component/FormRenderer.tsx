@@ -39,6 +39,20 @@ export const textareaClass =
   "w-full rounded-lg border border-input bg-white px-3 py-2.5 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-sm";
 const inputClass = "h-12 bg-white text-base sm:text-sm";
 
+/**
+ * Questions with their follow-ups: a question shown because of the one before it (e.g. "Other" → a text box)
+ * belongs to that question, so it gets no number of its own.
+ */
+const withFollowUps = (fields: FormField[]) => {
+  const groups: FormField[][] = [];
+  for (const f of fields) {
+    const last = groups[groups.length - 1];
+    if (last && f.show_if?.field === last[0].key) last.push(f);
+    else groups.push([f]);
+  }
+  return groups;
+};
+
 export function FormRenderer({ definition, answers, onChange, language, problems = {}, readOnly, previewMode }: Props) {
   const structure = visibleStructure(definition, answers);
   let n = 0;
@@ -49,20 +63,24 @@ export function FormRenderer({ definition, answers, onChange, language, problems
         <section key={section.key} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
           <SectionHeader section={section} language={language} />
           <div className="divide-y divide-slate-100">
-            {fields.map((f) => {
+            {withFollowUps(fields).map((group) => {
               n += 1;
               return (
-                <Question
-                  key={f.key}
-                  field={f}
-                  index={n}
-                  value={answers[f.key]}
-                  onChange={(v) => onChange?.(f.key, v)}
-                  language={language}
-                  problem={problems[f.key]}
-                  readOnly={readOnly}
-                  previewMode={previewMode}
-                />
+                <div key={group[0].key}>
+                  {group.map((f, i) => (
+                    <Question
+                      key={f.key}
+                      field={f}
+                      index={i === 0 ? n : null}
+                      value={answers[f.key]}
+                      onChange={(v) => onChange?.(f.key, v)}
+                      language={language}
+                      problem={problems[f.key]}
+                      readOnly={readOnly}
+                      previewMode={previewMode}
+                    />
+                  ))}
+                </div>
               );
             })}
           </div>
@@ -97,7 +115,8 @@ function Question({
   previewMode,
 }: {
   field: FormField;
-  index: number;
+  /** null: a follow-up of the question above */
+  index: number | null;
   value: any;
   onChange: (v: any) => void;
   language: Language;
@@ -112,10 +131,10 @@ function Question({
   const describedBy = [help && `${id}-help`, problem && `${id}-problem`].filter(Boolean).join(" ") || undefined;
 
   return (
-    <div id={id} className={`scroll-mt-24 space-y-2.5 px-4 py-4 ${problem ? "bg-red-50/60" : ""}`}>
+    <div id={id} className={`scroll-mt-24 space-y-2.5 px-4 ${index === null ? "pb-4 pt-1" : "py-4"} ${problem ? "bg-red-50/60" : ""}`}>
       {f.type !== "consent" && (
-        <label htmlFor={`${id}-input`} className="flex gap-2 text-[15px] font-medium text-slate-900">
-          <span className="shrink-0 text-slate-400">{index}.</span>
+        <label htmlFor={`${id}-input`} className={`flex gap-2 text-[15px] font-medium text-slate-900 ${index === null ? "sm:pl-6" : ""}`}>
+          {index !== null && <span className="shrink-0 text-slate-400">{index}.</span>}
           <span lang={language} className="min-w-0">
             {label}
             {f.required && <span className="ml-1 text-red-500" aria-label={am ? "ግዴታ" : "required"}>*</span>}
@@ -194,17 +213,19 @@ function Answer({
     case "number":
       return (
         <div className="flex items-center gap-2">
-          <Input
-            {...common}
-            type="number"
-            inputMode={f.integer ? "numeric" : "decimal"}
-            className={inputClass}
-            value={value ?? ""}
-            min={f.min}
-            max={f.max}
-            {...({ step: f.integer ? 1 : "any" } as Record<string, unknown>)}
-            onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
-          />
+          <div className="min-w-0 flex-1">
+            <Input
+              {...common}
+              type="number"
+              inputMode={f.integer ? "numeric" : "decimal"}
+              className={inputClass}
+              value={value ?? ""}
+              min={f.min}
+              max={f.max}
+              {...({ step: f.integer ? 1 : "any" } as Record<string, unknown>)}
+              onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
+            />
+          </div>
           {f.unit && <span className="text-sm text-slate-500">{f.unit}</span>}
         </div>
       );
