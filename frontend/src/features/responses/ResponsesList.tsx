@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Download, Paperclip, Search, X } from "lucide-react";
+import { Download, Paperclip, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Loading01 from "@/features/template/component/Loading/Loading01";
 import { SortTh, useUrlSort } from "@/components/common/sorting";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, TablePager } from "@/components/common/TablePager";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useGetFormsQuery } from "@/redux/api/formApi";
 import { useGetSubmissionsQuery } from "@/redux/api/submissionApi";
@@ -20,7 +21,6 @@ import FileViewer from "./FileViewer";
 /** Columns shown in the table (the rest are in the detail page and the Excel file). */
 const TABLE_TYPES = new Set(["text", "phone", "email", "select", "number"]);
 const MAX_COLUMNS = 6;
-const LIMIT = 25;
 
 export default function ResponsesList() {
   const params = useSearchParams();
@@ -34,6 +34,8 @@ export default function ResponsesList() {
   const busiest = forms?.length ? [...forms].sort((x, y) => (y.submission_count ?? 0) - (x.submission_count ?? 0))[0].form_id : "";
   const formId = params.get("form") || busiest;
   const page = Math.max(1, Number(params.get("page")) || 1);
+  const rows = Number(params.get("rows"));
+  const limit = PAGE_SIZES.includes(rows) ? rows : DEFAULT_PAGE_SIZE;
   const from = params.get("from") || "";
   const to = params.get("to") || "";
   const search = params.get("search") || "";
@@ -60,6 +62,9 @@ export default function ResponsesList() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
+  /** A form's responses without filters; the chosen page size stays */
+  const showForm = (id: string) => router.replace(`${pathname}?form=${id}${limit === DEFAULT_PAGE_SIZE ? "" : `&rows=${limit}`}`);
+
   // Search as you type, a moment after the last key
   useEffect(() => {
     if (searchBox === search) return;
@@ -68,8 +73,14 @@ export default function ResponsesList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchBox]);
 
-  const query = { form_id: formId, page, limit: LIMIT, search: search || undefined, from: from || undefined, to: to || undefined, ...sortQuery, ...filters };
+  const query = { form_id: formId, page, limit, search: search || undefined, from: from || undefined, to: to || undefined, ...sortQuery, ...filters };
   const { data, isFetching, isLoading, isError } = useGetSubmissionsQuery(query, { skip: !formId });
+
+  // The last page got empty (another page size, or a response was removed): go to the new last page
+  useEffect(() => {
+    if (data && !isFetching && data.total > 0 && page > data.totalPages) setParams({ page: String(data.totalPages) }, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, isFetching, page]);
 
   const questions = data?.questions ?? [];
   const columns = questions.filter((q) => TABLE_TYPES.has(q.type)).slice(0, MAX_COLUMNS);
@@ -113,7 +124,9 @@ export default function ResponsesList() {
                   {data.total} of {data.totals.all} responses match
                 </>
               ) : (
-                <>{data.totals.all} responses</>
+                <>
+                  {data.totals.all} response{data.totals.all === 1 ? "" : "s"}
+                </>
               )
             ) : (
               " "
@@ -131,7 +144,7 @@ export default function ResponsesList() {
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
         <label className="space-y-1 text-xs font-medium text-slate-600">
           Form
-          <select className="block h-9 w-56 rounded-md border border-input bg-white px-2 text-sm text-slate-900" value={formId} onChange={(e) => router.replace(`${pathname}?form=${e.target.value}`)}>
+          <select className="block h-9 w-56 rounded-md border border-input bg-white px-2 text-sm text-slate-900" value={formId} onChange={(e) => showForm(e.target.value)}>
             {forms.map((f) => (
               <option key={f.form_id} value={f.form_id}>
                 {f.name}
@@ -168,7 +181,7 @@ export default function ResponsesList() {
           </label>
         ))}
         {filtering && (
-          <Button variant="ghost" size="sm" className="gap-1" onClick={() => router.replace(`${pathname}?form=${formId}`)}>
+          <Button variant="ghost" size="sm" className="gap-1" onClick={() => showForm(formId)}>
             <X className="h-3.5 w-3.5" /> Clear
           </Button>
         )}
@@ -186,6 +199,7 @@ export default function ResponsesList() {
           <table className="w-full text-sm">
             <thead className="bg-primary text-left text-xs uppercase tracking-wide text-white">
               <tr>
+                <th className="w-12 px-3 py-2 text-right">No.</th>
                 <SortTh label="Reference" sortKey="reference_no" sort={sort} onSort={toggle} className="px-3 py-2" />
                 <SortTh label="Submitted" sortKey="submitted_at" sort={sort} onSort={toggle} className="px-3 py-2" />
                 {columns.map((q) => (
@@ -195,10 +209,11 @@ export default function ResponsesList() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {data.results.map((r) => {
+              {data.results.map((r, i) => {
                 const href = `/responses/${r.submission_id}`;
                 return (
-                  <tr key={r.submission_id} className="group cursor-pointer hover:bg-slate-50" onClick={() => router.push(href)}>
+                  <tr key={r.submission_id} className="group cursor-pointer bg-white even:bg-slate-50 hover:bg-slate-100" onClick={() => router.push(href)}>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-500">{(data.currentPage - 1) * data.limit + i + 1}</td>
                     <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold text-primary">
                       <Link href={href} onClick={(e) => e.stopPropagation()}>
                         {r.reference_no}
@@ -211,7 +226,7 @@ export default function ResponsesList() {
                       </td>
                     ))}
                     {/* Not part of the row's link: a click here opens the documents over the table */}
-                    <td className="sticky right-0 bg-white px-3 py-1 group-hover:bg-slate-50" onClick={(e) => r.file_count > 0 && e.stopPropagation()}>
+                    <td className="sticky right-0 bg-white px-3 py-1 group-even:bg-slate-50 group-hover:bg-slate-100" onClick={(e) => r.file_count > 0 && e.stopPropagation()}>
                       {r.file_count > 0 ? (
                         <button
                           type="button"
@@ -233,18 +248,14 @@ export default function ResponsesList() {
         </div>
       )}
 
-      {data && data.totalPages > 1 && (
-        <div className="flex items-center justify-end gap-2 text-sm">
-          <span className="text-slate-600">
-            Page {data.currentPage} of {data.totalPages}
-          </span>
-          <Button variant="outline" size="icon" aria-label="Previous page" disabled={page <= 1} onClick={() => setParams({ page: String(page - 1) }, true)}>
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <Button variant="outline" size="icon" aria-label="Next page" disabled={page >= data.totalPages} onClick={() => setParams({ page: String(page + 1) }, true)}>
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
+      {data && data.results.length > 0 && (
+        <TablePager
+          page={data.currentPage}
+          pages={data.totalPages}
+          pageSize={limit}
+          onPage={(p) => setParams({ page: String(p) }, true)}
+          onPageSize={(n) => setParams({ rows: n === DEFAULT_PAGE_SIZE ? null : String(n) })}
+        />
       )}
 
       {viewing && <FileViewer submissionId={viewing} onClose={() => setViewing(null)} />}
