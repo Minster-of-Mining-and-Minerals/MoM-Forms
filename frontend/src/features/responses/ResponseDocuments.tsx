@@ -8,8 +8,8 @@ import type { FormDefinition, UploadedFile } from "@/redux/types/form";
 import { type Language, pickText } from "@/features/forms/component/formLogic";
 import { downloadProtected } from "@/utils/authDownload";
 import { FileContent } from "./FileViewer";
+import { sizeText } from "./responsesLogic";
 
-const sizeText = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const download = (f: UploadedFile) => downloadProtected(`/submissions/files/${f.file_id}?download=1`, f.original_name).catch((e) => toast.error(e?.message || "Could not download."));
 
 /** Room for a document beside the answers (Tailwind's xl, as in ResponseDetail) */
@@ -25,7 +25,7 @@ const useWide = () =>
     () => false,
   );
 
-/** The files of a response: open on the page on a wide screen, a list with buttons on a phone (nothing is loaded until it is opened). */
+/** The files of a response: open on the page on a wide screen, a card each on a phone (nothing is loaded until it is opened). */
 export default function ResponseDocuments({ files, definition, language, onFullScreen }: { files: UploadedFile[]; definition: FormDefinition; language: Language; onFullScreen: (fileId: string) => void }) {
   const wide = useWide();
   const [chosen, setChosen] = useState(files[0].file_id);
@@ -36,33 +36,35 @@ export default function ResponseDocuments({ files, definition, language, onFullS
     const q = definition.sections.flatMap((x) => x.fields).find((x) => x.key === f.field_key);
     return q ? pickText(q.label, q.label_am, language) : "";
   };
-  const about = (f: UploadedFile) => [question(f), sizeText(f.size_bytes)].filter(Boolean).join(", ");
+  const about = (f: UploadedFile) => [question(f), sizeText(Number(f.size_bytes))].filter(Boolean).join(", ");
   /** Two files of one question are told apart by their file names */
   const tabName = (f: UploadedFile) => (files.filter((x) => x.field_key === f.field_key).length === 1 && question(f)) || f.original_name;
 
   if (!wide) {
     return (
-      <section aria-label="Documents" className="order-first min-w-0 divide-y rounded-xl border border-slate-200 bg-white px-4">
+      <section aria-label="Documents" className="order-first grid min-w-0 gap-3 sm:grid-cols-2">
         {files.map((f) => {
           const Icon = f.kind === "image" ? ImageIcon : FileText;
           return (
-            <div key={f.file_id} className="flex flex-wrap items-center gap-3 py-3">
-              <Icon className="h-6 w-6 shrink-0 text-primary" aria-hidden />
-              <div className="min-w-0 flex-1 basis-32">
-                <p className="truncate font-semibold text-slate-900" title={f.original_name}>
-                  {f.original_name}
-                </p>
-                <p className="text-sm text-slate-600">{about(f)}</p>
+            <article key={f.file_id} className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary text-golden-bright">
+                  <Icon className="h-6 w-6" aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="line-clamp-2 break-words font-semibold leading-snug text-slate-900">{f.original_name}</h2>
+                  <p className="text-sm text-slate-600">{about(f)}</p>
+                </div>
               </div>
-              <div className="flex gap-2">
-                <Button className="h-10" onClick={() => onFullScreen(f.file_id)}>
+              <div className="mt-auto grid grid-cols-2 gap-2">
+                <Button className="h-11" aria-label={`Open ${f.original_name}`} onClick={() => onFullScreen(f.file_id)}>
                   Open
                 </Button>
-                <Button variant="outline" size="icon" className="h-10 w-10" aria-label={`Download ${f.original_name}`} title="Download" onClick={() => download(f)}>
-                  <Download className="h-4 w-4" />
+                <Button variant="outline" className="h-11 gap-2" aria-label={`Download ${f.original_name}`} onClick={() => download(f)}>
+                  <Download className="h-4 w-4" aria-hidden /> Download
                 </Button>
               </div>
-            </div>
+            </article>
           );
         })}
       </section>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SubmissionQuestion } from "@/redux/api/submissionApi";
-import { followUp, lastResponse, shortTime, statusSentence, tableColumns } from "./responsesLogic";
+import { followUp, lastResponse, shortTime, sizeText, statusSentence, tableColumns } from "./responsesLogic";
 
 const q = (key: string, type: SubmissionQuestion["type"], show_if?: SubmissionQuestion["show_if"]): SubmissionQuestion => ({ key, type, label: key, show_if });
 const keys = (qs: SubmissionQuestion[]) => qs.map((x) => x.key);
@@ -27,6 +27,9 @@ describe("responses page", () => {
   it("finds what was typed after Other", () => {
     expect(followUp(volunteer[2], volunteer, { field: "other", field_other: "Metallurgy" })).toBe("Metallurgy");
     expect(followUp(volunteer[2], volunteer, { field: "geology", field_other: "left over" })).toBe("");
+  });
+  it("writes file sizes", () => {
+    expect([200, 640 * 1024, 8.4 * 1024 ** 2, 1.25 * 1024 ** 3].map(sizeText)).toEqual(["1 KB", "640 KB", "8.4 MB", "1.3 GB"]);
   });
   it("describes the form and the times", () => {
     const form = { opens_at: null, closes_at: "2026-12-30T14:30:00Z", created_at: "2026-12-20T00:00:00Z" };

@@ -128,7 +128,16 @@ const listSubmissions = async (req, res) => {
       limit,
       offset: (page - 1) * limit,
     });
-    const [all, last_at] = await Promise.all([Submission.count({ where: { form_id: form.form_id } }), Submission.max("submitted_at", { where: { form_id: form.form_id } })]);
+    const ofForm = { form_id: form.form_id };
+    const [all, last_at, files] = await Promise.all([
+      Submission.count({ where: ofForm }),
+      Submission.max("submitted_at", { where: ofForm }),
+      SubmissionFile.findOne({
+        attributes: [[literal("COUNT(*)"), "count"], [literal('COALESCE(SUM("SubmissionFile"."size_bytes"), 0)'), "bytes"]],
+        include: [{ model: Submission, as: "submission", attributes: [], required: true, where: ofForm }],
+        raw: true,
+      }),
+    ]);
     return res.status(200).json({
       success: true,
       data: {
@@ -139,7 +148,7 @@ const listSubmissions = async (req, res) => {
         results: rows,
         questions: questions.map((f) => ({ key: f.key, type: f.type, label: f.label, label_am: f.label_am, options: f.options, unit: f.unit, show_if: f.show_if })),
         // All the form's responses, whatever the filters
-        totals: { all, last_at },
+        totals: { all, last_at, files: { count: Number(files.count), bytes: Number(files.bytes) } },
       },
     });
   } catch (error) {

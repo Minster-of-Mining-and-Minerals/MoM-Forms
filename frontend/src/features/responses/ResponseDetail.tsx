@@ -56,7 +56,7 @@ export default function ResponseDetail() {
         </div>
       </div>
 
-      {/* Wide screens: the documents stay open beside the answers. Smaller ones: a short list above them. */}
+      {/* Wide screens: the documents stay open beside the answers. Smaller ones: a card for each above them. */}
       <div className={s.files.length ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]" : ""}>
         <div className="min-w-0">
           <FormFilesContext.Provider value={filesApi}>

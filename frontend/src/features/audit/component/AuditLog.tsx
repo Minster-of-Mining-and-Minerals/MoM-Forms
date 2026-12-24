@@ -108,7 +108,7 @@ export default function AuditLog() {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 basis-56">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <Input aria-label="Search the audit log" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Person, email, target or message" className="h-9 bg-white pl-9" />
         </div>
         <select aria-label="Category" className={`${selectClass} ${category ? "border-primary text-primary" : ""}`} value={category} onChange={(e) => set(setCategory)(e.target.value)}>
@@ -143,7 +143,27 @@ export default function AuditLog() {
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      {/* Phones and tablets: a card for each entry */}
+      <ul className={`grid gap-3 md:grid-cols-2 lg:hidden ${isFetching ? "opacity-60" : ""}`}>
+        {(data?.data ?? []).map((e) => (
+          <li key={e.audit_id} className="relative min-w-0 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+            <div className="flex items-start justify-between gap-3">
+              <button type="button" className="min-w-0 break-words text-left font-semibold text-primary after:absolute after:inset-0 after:rounded-xl focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary" onClick={() => setOpenId(e.audit_id)}>
+                {actionText(e.action)}
+              </button>
+              <Outcome ok={e.outcome === "success"} />
+            </div>
+            <p className="mt-1 text-slate-600">{formatDateTime(e.occurred_at)}</p>
+            <p className="mt-2 break-words text-slate-900">{e.actor_name ?? e.actor_email ?? "Unknown person"}</p>
+            {e.entity_label && <p className="line-clamp-2 break-words text-slate-600">{e.entity_label}</p>}
+            {e.outcome === "failure" && e.message && <p className="mt-1 break-words text-red-700">{e.message}</p>}
+          </li>
+        ))}
+      </ul>
+      {isError && <p className="py-8 text-center text-sm text-red-600 lg:hidden">Could not load the audit log.</p>}
+      {data && !data.data.length && <p className="rounded-xl border border-slate-200 bg-white py-10 text-center text-sm text-slate-500 lg:hidden">No entries match.</p>}
+
+      <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white lg:block">
         <table className="w-full min-w-[900px] text-sm">
           <thead className="bg-slate-50 text-left text-xs text-slate-500">
             <tr>
@@ -173,13 +193,7 @@ export default function AuditLog() {
                   <span className="line-clamp-2">{e.entity_label ?? "—"}</span>
                 </td>
                 <td className="px-3 py-2">
-                  {e.outcome === "success" ? (
-                    <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">Succeeded</span>
-                  ) : (
-                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700" title={e.message ?? undefined}>
-                      Failed
-                    </span>
-                  )}
+                  <Outcome ok={e.outcome === "success"} />
                   {e.outcome === "failure" && e.message && <span className="mt-0.5 block max-w-[14rem] truncate text-xs text-red-700">{e.message}</span>}
                 </td>
                 <td className="px-4 py-2 text-xs text-slate-500">{e.ip ?? "—"}</td>
@@ -214,6 +228,10 @@ export default function AuditLog() {
   );
 }
 
+const Outcome = ({ ok }: { ok: boolean }) => (
+  <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${ok ? "bg-green-100 text-green-800" : "bg-red-100 text-red-700"}`}>{ok ? "Succeeded" : "Failed"}</span>
+);
+
 function EntryDetails({ id }: { id: string }) {
   const { data: e, isLoading, isError } = useGetAuditEntryQuery(id);
   if (isLoading) return <p className="text-sm text-slate-500">Loading…</p>;
@@ -226,7 +244,7 @@ function EntryDetails({ id }: { id: string }) {
           {formatDateTime(e.occurred_at)} · {e.actor_name ?? e.actor_email ?? "Unknown person"}
         </DialogDescription>
       </DialogHeader>
-      <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5 text-sm">
+      <dl className="grid grid-cols-[5rem_1fr] sm:grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5 text-sm">
         <Row label="Person">{[e.actor_name, e.actor_email].filter(Boolean).join(" · ") || "—"}</Row>
         <Row label="Target">{e.entity_label ?? "—"}</Row>
         <Row label="Result">
@@ -267,6 +285,7 @@ function ChangeBlock({ c }: { c: AuditChange }) {
     <div className="rounded-lg border border-slate-200">
       <p className="border-b bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700">{title}</p>
       {keys.length > 0 ? (
+        <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="text-left text-slate-500">
             <tr>
@@ -285,6 +304,7 @@ function ChangeBlock({ c }: { c: AuditChange }) {
             ))}
           </tbody>
         </table>
+        </div>
       ) : (
         <p className="px-3 py-1.5 text-xs text-slate-500">{c.where ? `Records matching ${show(c.where)}` : "—"}</p>
       )}

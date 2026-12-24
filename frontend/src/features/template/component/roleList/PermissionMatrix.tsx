@@ -144,7 +144,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
           </div>
         </div>
       </div>
-      <div className="p-6">
+      <div className="p-3 sm:p-6">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
           {resourceGroups.map((group) => {
             const selectionStatus = getResourceSelectionStatus(group.resource);
@@ -159,9 +159,9 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
                 {/* Resource Header */}
                 <div
                   onClick={() => toggleResource(group.resource)}
-                  className="flex transition-all bg-golden-dark10 hover:bg-golden-dark30 duration-200 cursor-pointer items-center justify-between p-4  rounded-t-lg"
+                  className="flex transition-all bg-golden-dark10 hover:bg-golden-dark30 duration-200 cursor-pointer flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-t-lg p-3 sm:p-4"
                 >
-                  <div className="flex items-center space-x-3 flex-1">
+                  <div className="flex min-w-0 flex-1 basis-48 items-center space-x-2 sm:space-x-3">
                     <button
                       type="button"
                       onClick={() => toggleResource(group.resource)}
@@ -187,7 +187,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center space-x-3">
+                  <div className="ml-auto flex shrink-0 items-center space-x-3">
                     <span
                       className={`px-2 py-1 text-xs font-medium border rounded-full text-primary ${getSelectionStatusClass(
                         selectionStatus

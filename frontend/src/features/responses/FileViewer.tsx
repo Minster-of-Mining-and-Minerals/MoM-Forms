@@ -8,12 +8,14 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { useGetSubmissionQuery } from "@/redux/api/submissionApi";
 import type { UploadedFile } from "@/redux/types/form";
 import { downloadProtected, fetchProtected } from "@/utils/authDownload";
+import PdfPages, { needsPdfPages } from "./PdfPages";
 
 const TYPES = ["application/pdf", "image/jpeg", "image/png"];
 
 /** One document, read with the sign-in token and shown on the page. `narrow`: without the PDF reader's side list, pages as wide as the box. */
 export function FileContent({ file, narrow }: { file: UploadedFile; narrow?: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [pdf, setPdf] = useState<Blob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const canShow = TYPES.includes(file.mime_type);
 
@@ -24,6 +26,7 @@ export function FileContent({ file, narrow }: { file: UploadedFile; narrow?: boo
     fetchProtected(`/submissions/files/${file.file_id}`)
       .then(({ blob }) => {
         if (closed) return;
+        if (file.mime_type === "application/pdf" && needsPdfPages()) return setPdf(blob);
         made = URL.createObjectURL(new Blob([blob], { type: file.mime_type }));
         setUrl(made);
       })
@@ -36,6 +39,7 @@ export function FileContent({ file, narrow }: { file: UploadedFile; narrow?: boo
 
   if (!canShow) return <p className="text-sm text-slate-600">This file can&apos;t be shown here. Download it to open it.</p>;
   if (error) return <p role="alert" className="text-sm font-medium text-red-600">{error}</p>;
+  if (pdf) return <PdfPages blob={pdf} name={file.original_name} />;
   if (!url) return <Loader2 className="h-6 w-6 animate-spin text-slate-400" aria-label="Loading" />;
   if (file.mime_type === "application/pdf") return <iframe src={narrow ? `${url}#navpanes=0&view=FitH` : url} title={file.original_name} className="h-full w-full border-0 bg-white" />;
   // eslint-disable-next-line @next/next/no-img-element
@@ -51,7 +55,7 @@ export default function FileViewer({ submissionId, fileId, onClose }: { submissi
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
+      <DialogContent className="flex h-dvh max-h-dvh max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:h-[92vh] sm:max-w-[min(64rem,calc(100%-2rem))] sm:rounded-lg sm:border">
         <header className="flex items-center gap-3 border-b py-3 pl-4 pr-12">
           <div className="min-w-0 flex-1">
             <DialogTitle className="truncate text-base text-primary">{file?.original_name ?? "Document"}</DialogTitle>

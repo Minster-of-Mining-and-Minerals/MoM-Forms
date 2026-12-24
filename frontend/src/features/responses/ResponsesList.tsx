@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { CalendarDays, Download, Paperclip, Search, X } from "lucide-react";
+import { CalendarDays, Download, Paperclip, Search, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -18,10 +18,12 @@ import { shownValue } from "@/features/forms/component/FormRenderer";
 import { formatDate, formatDateTime } from "@/utils/date";
 import { downloadProtected } from "@/utils/authDownload";
 import FileViewer from "./FileViewer";
-import { followUp, lastResponse, shortTime, statusSentence, tableColumns } from "./responsesLogic";
+import { followUp, lastResponse, shortTime, sizeText, statusSentence, tableColumns } from "./responsesLogic";
 
 /** Choice questions with their own filter box; the others are behind "More filters" */
 const SHOWN_FILTERS = 3;
+/** Answers on a card; all of them are one tap away */
+const CARD_ANSWERS = 4;
 
 /** The responses of one form. The filters and the columns come from the questions of the form chosen in the header. */
 export default function ResponsesList() {
@@ -97,6 +99,9 @@ export default function ResponsesList() {
   const selectQuestions = questions.filter((q) => q.type === "select" || q.type === "checkboxes");
   const filtering = !!(search || from || to || Object.keys(filters).length);
 
+  /** Phones: the filters are behind a button */
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const usedFilters = Object.keys(filters).length + (from || to ? 1 : 0);
   const [moreFilters, setMoreFilters] = useState(false);
   // A filter in use always stays in view
   const shownFilters = selectQuestions.filter((q, i) => moreFilters || i < SHOWN_FILTERS || filters[`a.${q.key}`]);
@@ -133,16 +138,33 @@ export default function ResponsesList() {
     return typed ? `${text}: ${typed}` : text;
   };
   const dates = from && from === to ? formatDate(from) : from && to ? `${formatDate(from)} to ${formatDate(to)}` : from ? `from ${formatDate(from)}` : to ? `until ${formatDate(to)}` : "";
+  const titleOf = (q: SubmissionQuestion) => q.label || q.label_am || q.key;
+  /** The orders offered above the cards; one chosen in the table (wider window) is kept in the list */
+  const orders: [string, string][] = [["", "Newest first"], ["submitted_at asc", "Oldest first"]];
+  if (name) orders.push([`a.${name.key} asc`, `${titleOf(name)}, A to Z`]);
+  if (sort && !orders.some(([v]) => v === `${sort.key} ${sort.order}`)) {
+    const by = questions.find((q) => `a.${q.key}` === sort.key);
+    orders.push([`${sort.key} ${sort.order}`, `${by ? titleOf(by) : sort.key === "reference_no" ? "Reference" : "Sent"}, ${sort.order === "asc" ? "up" : "down"}`]);
+  }
   const control = (on: boolean) => `h-10 rounded-md border px-3 text-sm font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${on ? "border-primary bg-primary/10" : "border-slate-300 bg-white"}`;
 
   return (
     <div className="space-y-4">
       {/* ---------- header: the form, and how many responses it has ---------- */}
-      <header className="grid overflow-hidden rounded-2xl bg-primary text-white sm:grid-cols-[150px_minmax(0,1fr)]">
-        <p className="flex items-baseline justify-center gap-2 bg-black/25 px-3 py-3 text-center sm:flex-col sm:items-center sm:justify-center sm:gap-1" aria-live="polite">
+      <header className="grid overflow-hidden rounded-2xl bg-primary text-white sm:grid-cols-[170px_minmax(0,1fr)]">
+        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 bg-black/25 px-3 py-3 text-center sm:flex-col sm:gap-3">
+        <p className="flex items-baseline gap-2 sm:flex-col sm:items-center sm:gap-1" aria-live="polite">
           <strong className="text-4xl leading-none tabular-nums text-golden-bright sm:text-5xl">{data ? data.total : "…"}</strong>
           <span>{data && filtering ? `of ${data.totals.all} responses` : data?.total === 1 ? "response" : "responses"}</span>
         </p>
+        {/* Of all the responses, whatever the filters */}
+        {!!data?.totals.files.count && (
+          <p className="flex items-center gap-1.5 whitespace-nowrap text-sm text-slate-200 sm:border-t sm:border-white/20 sm:pt-2.5" title="Storage used by the files of all the responses to this form">
+            <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {data.totals.files.count.toLocaleString("en")} {data.totals.files.count === 1 ? "file" : "files"}, {sizeText(data.totals.files.bytes)}
+          </p>
+        )}
+        </div>
         <div className="flex flex-wrap items-end gap-x-6 gap-y-4 p-5 sm:px-6">
           <div className="min-w-0 flex-[1_1_300px]">
             <h1 className="text-sm font-semibold text-slate-200">Responses to</h1>
@@ -176,11 +198,28 @@ export default function ResponsesList() {
           <Search aria-hidden className="pointer-events-none absolute left-3 top-3 z-10 h-4 w-4 text-slate-500" />
           <Input aria-label="Search" className="h-10 border-slate-300 bg-white pl-9" placeholder="Search answers or reference number" value={searchBox} onChange={(e) => setSearchBox(e.target.value)} />
         </span>
+        <div className="flex w-full gap-3 sm:w-auto lg:hidden">
+          <button type="button" className={`inline-flex flex-1 items-center justify-center gap-2 sm:hidden ${control(usedFilters > 0)}`} aria-expanded={filtersOpen} aria-controls="response-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+            <SlidersHorizontal className="h-4 w-4" aria-hidden /> Filters{usedFilters > 0 && ` (${usedFilters})`}
+          </button>
+          {/* Cards have no column headings to sort by */}
+          <select aria-label="Order" className={`min-w-0 flex-1 truncate sm:flex-none ${control(!!sort)}`} value={sort ? `${sort.key} ${sort.order}` : ""} onChange={(e) => {
+              const [key, order] = e.target.value.split(" ");
+              setParams({ sort: key || null, order: order || null });
+            }}>
+            {orders.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div id="response-filters" className={`w-full gap-3 sm:contents ${filtersOpen ? "grid" : "hidden"}`}>
         {shownFilters.map((q) => {
           const label = q.label || q.label_am || q.key;
           const value = filters[`a.${q.key}`] ?? "";
           return (
-            <select key={q.key} aria-label={label} title={label} className={`max-w-full truncate sm:max-w-[230px] ${control(!!value)}`} value={value} onChange={(e) => setParams({ [`a.${q.key}`]: e.target.value || null })}>
+            <select key={q.key} aria-label={label} title={label} className={`w-full truncate sm:w-auto sm:max-w-[230px] ${control(!!value)}`} value={value} onChange={(e) => setParams({ [`a.${q.key}`]: e.target.value || null })}>
               <option value="">{label}: all</option>
               {(q.options ?? []).map((o) => (
                 <option key={o.value} value={o.value}>
@@ -196,7 +235,7 @@ export default function ResponsesList() {
           </button>
         )}
         <Popover>
-          <PopoverTrigger className={`inline-flex items-center gap-2 ${control(!!dates)}`}>
+          <PopoverTrigger className={`inline-flex items-center justify-center gap-2 ${control(!!dates)}`}>
             <CalendarDays className="h-4 w-4" aria-hidden /> {dates ? `Sent ${dates}` : "Dates"}
           </PopoverTrigger>
           <PopoverContent align="end" className="w-64 space-y-3">
@@ -210,6 +249,7 @@ export default function ResponsesList() {
             </label>
           </PopoverContent>
         </Popover>
+        </div>
         {filtering && (
           <Button variant="ghost" className="gap-1" onClick={() => showForm(formId)}>
             <X className="h-4 w-4" /> Clear
@@ -225,7 +265,43 @@ export default function ResponsesList() {
       ) : !data?.results.length ? (
         <p className="rounded-xl border border-dashed bg-white p-10 text-center text-slate-600">{filtering ? "No response matches. Change or clear the filters." : "No responses yet."}</p>
       ) : (
-        <div className={`overflow-x-auto rounded-xl border border-slate-200 bg-white ${isFetching ? "opacity-60" : ""}`}>
+        <>
+        {/* Phones and tablets: a card for each response */}
+        <ul className={`grid gap-3 md:grid-cols-2 lg:hidden ${isFetching ? "opacity-60" : ""}`}>
+          {data.results.map((r, i) => (
+            <li key={r.submission_id} className="relative flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-start justify-between gap-3">
+                <h2 className="min-w-0">
+                  {/* The whole card opens the response */}
+                  <Link href={`/responses/${r.submission_id}`} className="line-clamp-2 break-words font-semibold leading-snug text-primary after:absolute after:inset-0 after:rounded-xl focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary">
+                    {(name && cell(name, r.answers)) || r.reference_no}
+                  </Link>
+                </h2>
+                <span className="shrink-0 text-sm tabular-nums text-slate-500">{(data.currentPage - 1) * data.limit + i + 1}</span>
+              </div>
+              <p className="mt-0.5 text-sm text-slate-600">
+                {name && `${r.reference_no}, `}
+                {shortTime(r.submitted_at)}
+              </p>
+              <dl className="mt-3 grid gap-2 border-t border-slate-100 pt-3 text-sm">
+                {columns.slice(0, CARD_ANSWERS).map((q) => (
+                  <div key={q.key} className={q.type === "long_text" ? "" : "grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3"}>
+                    <dt className="line-clamp-2 text-slate-600">{titleOf(q)}</dt>
+                    <dd className="line-clamp-2 break-words font-medium text-slate-900">{cell(q, r.answers) || "—"}</dd>
+                  </div>
+                ))}
+              </dl>
+              {r.file_count > 0 && (
+                <div className="mt-auto pt-4">
+                <button type="button" onClick={() => setViewing(r.submission_id)} aria-label={`View the documents of ${r.reference_no}`} className={`relative z-[1] inline-flex w-full items-center justify-center gap-2 ${control(false)}`}>
+                  <Paperclip className="h-4 w-4" aria-hidden /> {r.file_count === 1 ? "View document" : `View ${r.file_count} documents`}
+                </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+        <div className={`hidden overflow-x-auto rounded-xl border border-slate-200 bg-white lg:block ${isFetching ? "opacity-60" : ""}`}>
           <table className="w-full text-sm">
             <thead className="bg-primary text-left text-white">
               <tr>
@@ -299,6 +375,7 @@ export default function ResponsesList() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {data && data.results.length > 0 && (

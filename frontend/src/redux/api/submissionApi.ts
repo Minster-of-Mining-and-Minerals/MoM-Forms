@@ -28,7 +28,7 @@ export interface SubmissionList {
   results: SubmissionRow[];
   questions: SubmissionQuestion[];
   /** All the form's responses, whatever the filters */
-  totals: { all: number; last_at: string | null };
+  totals: { all: number; last_at: string | null; files: { count: number; bytes: number } };
 }
 
 export interface SubmissionDetail extends SubmissionRow {

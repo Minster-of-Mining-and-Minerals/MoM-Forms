@@ -91,8 +91,35 @@ export function DataTable<TData, TValue>({
 
 	return (
 		<div className="w-full space-y-3">
+			{/* Phones and tablets: a card for each row. The first column is its title, the buttons go under it. */}
+			<ul className="grid gap-3 md:grid-cols-2 lg:hidden">
+				{table.getRowModel().rows.map((row) => {
+					const cells = row.getVisibleCells();
+					const show = (cell: (typeof cells)[number]) => flexRender(cell.column.columnDef.cell, cell.getContext());
+					const actions = cells.find((c) => c.column.id === "actions");
+					const headings = table.getFlatHeaders();
+					return (
+						<li key={row.id} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4">
+							<div className="min-w-0 break-words">{show(cells[0])}</div>
+							<dl className="mt-3 grid gap-2 border-t border-slate-100 pt-3 text-sm">
+								{cells.slice(1).filter((c) => c !== actions).map((cell) => {
+									const heading = headings.find((h) => h.column.id === cell.column.id);
+									return (
+										<div key={cell.id} className="grid grid-cols-[minmax(0,2fr)_minmax(0,5fr)] gap-3">
+											<dt className="text-slate-600">{heading && flexRender(cell.column.columnDef.header, heading.getContext())}</dt>
+											<dd className="min-w-0 break-words text-slate-900">{show(cell)}</dd>
+										</div>
+									);
+								})}
+							</dl>
+							{actions && <div className="mt-auto flex justify-end pt-3">{show(actions)}</div>}
+						</li>
+					);
+				})}
+				{!table.getRowModel().rows.length && <li className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-500 md:col-span-2">No results.</li>}
+			</ul>
 			{/* System table style: white card, navy header, plain rows with light dividers */}
-			<div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+			<div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white lg:block">
 			<Table className="min-w-full">
 				<TableHeader>
 					{table.getHeaderGroups().map((headerGroup) => (

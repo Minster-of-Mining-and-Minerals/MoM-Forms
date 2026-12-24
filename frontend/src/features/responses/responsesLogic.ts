@@ -46,6 +46,12 @@ export function statusSentence(form: Pick<FormListItem, "state" | "opens_at" | "
   }
 }
 
+/** "640 KB", "8.4 MB", "1.2 GB" */
+export const sizeText = (bytes: number) => {
+  const [size, unit] = bytes >= 1024 ** 3 ? [bytes / 1024 ** 3, "GB"] : bytes >= 1024 ** 2 ? [bytes / 1024 ** 2, "MB"] : [0, "KB"];
+  return unit === "KB" ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${size.toFixed(1)} ${unit}`;
+};
+
 /** "today at 10:44 PM", or the date and time */
 export const lastResponse = (iso: string, now = new Date()) => (localDay(iso) === localDay(now.toISOString()) ? `today at ${formatTime(iso)}` : formatDateTime(iso));
 

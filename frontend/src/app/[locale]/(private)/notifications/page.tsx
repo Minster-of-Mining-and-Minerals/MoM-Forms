@@ -117,7 +117,7 @@ const Notifications = () => {
                 <Button
                     onClick={handleMarkAllAsRead}
                     disabled={totalUnread === 0 || isMarkingAll}
-                    className="gap-2"
+                    className="w-full gap-2 sm:w-auto"
                 >
                     <CheckCheck className="h-4 w-4" />
                     Mark all as read
@@ -137,13 +137,13 @@ const Notifications = () => {
                                     type="button"
                                     onClick={() => setActiveCategory(key)}
                                     className={clsx(
-                                        "flex shrink-0 items-center gap-2 border-b-[3px] px-3 pb-3 pt-1 text-sm font-semibold transition-colors",
+                                        "flex shrink-0 items-center gap-1.5 border-b-[3px] px-2 pb-3 sm:gap-2 sm:px-3 pt-1 text-sm font-semibold transition-colors",
                                         active
                                             ? "border-golden-bright text-primary"
                                             : "border-transparent text-slate-500 hover:text-primary"
                                     )}
                                 >
-                                    <Icon className="h-4 w-4" />
+                                    <Icon className="hidden h-4 w-4 sm:block" />
                                     {label}
                                     {count > 0 && (
                                         <span
@@ -180,7 +180,7 @@ const Notifications = () => {
                 </div>
 
                 {/* List */}
-                <div className="min-h-[calc(100vh-18rem)]">
+                <div className="sm:min-h-[calc(100vh-18rem)]">
                     {isLoading ? (
                         <div className="flex flex-col items-center gap-3 py-24 text-slate-400">
                             <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />

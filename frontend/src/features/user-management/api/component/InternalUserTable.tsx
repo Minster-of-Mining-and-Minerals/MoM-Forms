@@ -68,7 +68,7 @@ const getColumns = (
         accessorKey: "phone_number",
         header: "Phone Number",
         meta: { sortKey: "phone_number" },
-        cell: ({ row }: any) => <div>{row.getValue("phone_number")}</div>,
+        cell: ({ row }: any) => <div>{row.getValue("phone_number") || "—"}</div>,
     },
     // {
     //     id: "internalUserType",
