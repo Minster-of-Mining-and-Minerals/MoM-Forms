@@ -14,6 +14,7 @@ const { direction } = require("../../utils/sortOrder");
 const { servedType } = require("../../utils/fileContent");
 const storage = require("../../services/fileStorage");
 const { writeEntry } = require("../../services/auditService");
+const { assertFormAccess, canUseForm } = require("../../services/formAccess");
 
 const TZ = process.env.SYSTEM_TIMEZONE || "Africa/Addis_Ababa";
 const KEY = /^[a-z][a-z0-9_]{0,59}$/;
@@ -107,17 +108,18 @@ const orderOf = (q, questions) => {
   return NEWEST_FIRST;
 };
 
-const loadForm = async (formId) => {
+const loadForm = async (req, formId) => {
   if (!isUuid(formId || "")) throw err(400, "Choose a form.");
   const form = await Form.findByPk(formId);
   if (!form) throw err(404, "Form not found.");
+  await assertFormAccess(req, form.form_id);
   return form;
 };
 
 /** GET /api/submissions?form_id=…&page&limit&search&from&to&a.<key>&sort&order */
 const listSubmissions = async (req, res) => {
   try {
-    const form = await loadForm(req.query.form_id);
+    const form = await loadForm(req, req.query.form_id);
     const questions = await formQuestions(form.form_id);
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
@@ -168,6 +170,7 @@ const getSubmission = async (req, res) => {
       ],
     });
     if (!s) return fail(res, 404, "Response not found.");
+    await assertFormAccess(req, s.form_id, { message: "Response not found." });
     // The responses before and after this one in the table's default order (newest first), for quick reading
     // Compared inside the database: it keeps microseconds, a JavaScript date does not
     const beside = (sign) => ({
@@ -198,7 +201,8 @@ const getSubmission = async (req, res) => {
 const downloadFile = async (req, res) => {
   try {
     if (!isUuid(req.params.fileId)) return fail(res, 404, "File not found.");
-    const file = await SubmissionFile.findOne({ where: { file_id: req.params.fileId, submission_id: { [Op.ne]: null } }, include: [{ model: Submission, as: "submission", attributes: ["reference_no"] }] });
+    const file = await SubmissionFile.findOne({ where: { file_id: req.params.fileId, submission_id: { [Op.ne]: null } }, include: [{ model: Submission, as: "submission", attributes: ["reference_no", "form_id"] }] });
+    if (file && !(await canUseForm(req, file.submission.form_id))) return fail(res, 404, "File not found.");
     if (!file || !storage.exists(file.storage_key)) return fail(res, 404, "File not found.");
     const { mime, inline } = servedType(file.mime_type, file.original_name);
     const ascii = file.original_name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
@@ -236,7 +240,7 @@ const cellOf = (f, v, files) => {
 /** GET /api/submissions/export?form_id=… (same filters as the list) → .xlsx */
 const exportSubmissions = async (req, res) => {
   try {
-    const form = await loadForm(req.query.form_id);
+    const form = await loadForm(req, req.query.form_id);
     const questions = await formQuestions(form.form_id);
     const where = whereOf(form.form_id, req.query, questions);
     const total = await Submission.count({ where });

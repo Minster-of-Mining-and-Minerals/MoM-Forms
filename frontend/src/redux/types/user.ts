@@ -53,6 +53,10 @@ export interface User {
   sectorNode?: SectorNode;
   department?: SectorNode;
   roles?: Role[];
+  /** Forms they may work with (one user only, not in lists) */
+  forms?: { form_id: string; name: string }[];
+  /** Their role sees every form */
+  sees_all_forms?: boolean;
 }
 
 // Payloads
@@ -64,6 +68,7 @@ export interface CreateUserPayload {
   sector_node_id?: string;
   department_id?: string;
   role_ids?: string[];
+  form_ids?: string[];
 }
 
 export interface UpdateUserPayload {
@@ -72,6 +77,7 @@ export interface UpdateUserPayload {
   phone_number?: string;
   user_type_id?: string;
   role_ids?: string[];
+  form_ids?: string[];
   is_active?: boolean;
   sector_node_id?: string;
   department_id?: string;

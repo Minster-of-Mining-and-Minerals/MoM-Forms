@@ -12,10 +12,11 @@ const { ROOT_SECTOR_ID } = require("../utils/sectorConstants");
 
 const PERMISSIONS = {
   users: ["read", "create", "update", "delete", "assign_role"],
-  roles: ["read", "create", "update", "delete"],
+  roles: ["read", "create", "update", "delete", "assign_permission"],
   permissions: ["read", "update"],
   audit: ["read"],
-  forms: ["read", "create", "update", "delete", "publish"],
+  // forms:all = works with every form; without it, only with the forms assigned to the person
+  forms: ["read", "create", "update", "delete", "publish", "all"],
   submissions: ["read", "export"],
 };
 

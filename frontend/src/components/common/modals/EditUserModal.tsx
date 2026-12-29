@@ -23,6 +23,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { FormsPicker, rolesSeeAllForms } from "@/components/common/FormsPicker";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useGetRolesQuery } from "@/redux/api/roleApi";
 import { useGetUserByIdQuery, useUpdateUserMutation } from "@/redux/api/userApi";
 import { UpdateUserPayload } from "@/redux/types/user";
@@ -45,6 +47,7 @@ type FormState = {
   email: string;
   phoneNumber: string;
   roleIds: string[];
+  formIds: string[];
   isActive: boolean;
 };
 
@@ -56,7 +59,8 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ userId, userType, 
   });
   const { data: roles = [] } = useGetRolesQuery();
   const [updateUser, { isLoading: saving }] = useUpdateUserMutation();
-
+  const { check } = usePermissions();
+  const canChooseForms = check({ allPermissions: ["FORMS:READ"] });
 
   const [initial, setInitial] = useState<FormState | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
@@ -70,6 +74,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ userId, userType, 
       email: u.email ?? "",
       phoneNumber: u.phone_number ?? "",
       roleIds: (u.roles ?? []).map((r: any) => r.role_id),
+      formIds: (u.forms ?? []).map((f: any) => f.form_id),
       isActive: Boolean(u.is_active),
     };
     setInitial(state);
@@ -112,6 +117,8 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ userId, userType, 
       form.roleIds.length === initial.roleIds.length &&
       form.roleIds.every((id) => initial.roleIds.includes(id));
     if (!sameRoles) data.role_ids = form.roleIds;
+    const sameForms = form.formIds.length === initial.formIds.length && form.formIds.every((id) => initial.formIds.includes(id));
+    if (!sameForms) data.form_ids = form.formIds;
 
     if (Object.keys(data).length === 0) {
       toast.info("No changes to save");
@@ -132,7 +139,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ userId, userType, 
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[700px]">
         <DialogHeader>
           <DialogTitle className="text-xl text-primary">Edit User</DialogTitle>
-          <DialogDescription>Update this user&apos;s details, roles and status.</DialogDescription>
+          <DialogDescription>Update this user&apos;s details, roles, forms and status.</DialogDescription>
         </DialogHeader>
 
         {loadingUser || !form ? (
@@ -221,6 +228,12 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ userId, userType, 
                 </PopoverContent>
               </Popover>
             </div>
+
+            {canChooseForms && (
+              <div className="md:col-span-2">
+                <FormsPicker value={form.formIds} onChange={(ids) => set("formIds", ids)} seesAll={rolesSeeAllForms(roles, form.roleIds)} labelClass={labelClass} />
+              </div>
+            )}
 
             {/* Status */}
             <button

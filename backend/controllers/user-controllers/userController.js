@@ -6,6 +6,8 @@ const {
   UserRoles,
   SectorNode,
   Attachment,
+  Form,
+  UserForm,
   sequelize,
 } = require("../../models");
 const { endAllSessions, openSessions, recentSessions } = require("../../services/sessionService");
@@ -35,6 +37,7 @@ const { generateRandomPassword } = require("../../utils/password");
 const { scopeWhere, isDataSector } = require("../../services/sectorScope");
 const { assertAssignableRoles, assertCanManageUser, userSectorFor } = require("../../services/userAccessService");
 const { ROOT_SECTOR_ID } = require("../../utils/sectorConstants");
+const { allowedFormIds, describeChange, setUserForms, usersSeeingAll } = require("../../services/formAccess");
 
 /** A user in the request's sector (central: any), or null. */
 const findUserInScope = (id, options = {}) => (req) =>
@@ -117,6 +120,7 @@ const createUser = async (req, res) => {
       sector_node_id,
       department_id,
       role_ids,
+      form_ids,
       phone_number,
     } = req.body;
 
@@ -201,7 +205,11 @@ const createUser = async (req, res) => {
       await UserRoles.bulkCreate(roleAssignments, { transaction: t });
     }
 
+    // ====== Forms they may work with ======
+    const formChange = form_ids?.length ? describeChange(await setUserForms(req, user.user_id, form_ids, t)) : null;
+
     await t.commit();
+    if (formChange) res.locals.audit = { message: formChange, entity_label: user.full_name };
 
     // ====== Send welcome email ======
     // The account exists even if email delivery fails; the admin then gets the
@@ -250,6 +258,7 @@ const updateUser = async (req, res) => {
       phone_number,
       is_active,
       role_ids,
+      form_ids,
       sector_node_id,
       department_id,
     } = req.body;
@@ -366,7 +375,11 @@ const updateUser = async (req, res) => {
       await UserRoles.bulkCreate(roleAssignments, { transaction: t });
     }
 
+    // ====== Forms they may work with, if provided ======
+    const formChange = Array.isArray(form_ids) ? describeChange(await setUserForms(req, user.user_id, form_ids, t)) : null;
+
     await t.commit();
+    if (formChange) res.locals.audit = { message: formChange, entity_label: user.full_name };
 
     return res.status(200).json({
       success: true,
@@ -576,10 +589,23 @@ const getUserById = async (req, res) => {
       });
     }
 
+    // Forms they may work with (only those the signed-in person may see too)
+    const [mine, all] = await Promise.all([allowedFormIds(req), usersSeeingAll()]);
+    const assigned = await UserForm.findAll({
+      where: { user_id, ...(mine && { form_id: mine }) },
+      attributes: ["form_id"],
+      include: [{ model: Form, as: "form", attributes: ["name"], required: true }],
+      order: [[{ model: Form, as: "form" }, "name", "ASC"]],
+    });
+
     return res.status(200).json({
       success: true,
       message: "User fetched successfully.",
-      data: user,
+      data: {
+        ...user.toJSON(),
+        forms: assigned.map((a) => ({ form_id: a.form_id, name: a.form.name })),
+        sees_all_forms: all.has(user_id),
+      },
     });
   } catch (error) {
     console.error("Error fetching user:", error);

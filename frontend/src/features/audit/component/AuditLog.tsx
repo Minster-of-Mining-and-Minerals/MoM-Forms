@@ -43,6 +43,8 @@ const ACTION_LABEL: Record<string, string> = {
   "forms.delete": "Deleted a form",
   "forms.draft": "Changed a form draft",
   "forms.publish": "Published a form version",
+  "forms.person_add": "Assigned a form to a user",
+  "forms.person_remove": "Removed a form from a user",
   "submissions.export": "Exported responses to Excel",
   "submissions.file_download": "Opened an applicant document",
 };
@@ -65,7 +67,7 @@ const deviceOf = (ua?: string | null) => {
   return [br, os].filter(Boolean).join(" on ");
 };
 const show = (v: unknown) => (v == null || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
-const MODEL_LABEL: Record<string, string> = { User: "User", Form: "Form", FormVersion: "Form version", Role: "Role", UserRoles: "User role", RolePermission: "Role permission", Permission: "Permission" };
+const MODEL_LABEL: Record<string, string> = { User: "User", Form: "Form", FormVersion: "Form version", Role: "Role", UserRoles: "User role", UserForm: "Form assignment", RolePermission: "Role permission", Permission: "Permission" };
 
 export default function AuditLog() {
   const [search, setSearch] = useState("");

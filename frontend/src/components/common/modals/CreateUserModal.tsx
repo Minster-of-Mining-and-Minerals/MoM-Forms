@@ -12,6 +12,8 @@ import { CreateUserPayload } from "@/redux/types/user";
 import { TemporaryPasswordDialog } from "./TemporaryPasswordDialog";
 import { Check, ChevronDown, XIcon } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { FormsPicker, rolesSeeAllForms } from "@/components/common/FormsPicker";
+import { usePermissions } from "@/hooks/usePermissions";
 import {
   Select,
   SelectContent,
@@ -40,6 +42,9 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   const [email, setEmail] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+  const [formIds, setFormIds] = useState<string[]>([]);
+  const { check } = usePermissions();
+  const canChooseForms = check({ allPermissions: ["FORMS:READ"] });
   // Set when the welcome email failed: the password is shown once to hand over
   const [tempPassword, setTempPassword] = useState<{ password: string; email: string } | null>(null);
 
@@ -55,6 +60,8 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   const userTypeId = userTypes?.find(
     (type: any) => type.name === user_type
   )?.user_type_id;
+
+  const seesAllForms = rolesSeeAllForms(roles, selectedRoles);
 
   const handleSubmit = async () => {
     if (!fullName || !email || !selectedRoles.length) {
@@ -72,6 +79,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
       email,
       role_ids: selectedRoles,
       user_type_id: userTypeId || "",
+      ...(!seesAllForms && formIds.length > 0 && { form_ids: formIds }),
       ...(phoneNumber && { phone_number: phoneNumber }),
       ...(userTypeId && { user_type_id: userTypeId }),
     };
@@ -95,6 +103,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
     setEmail("");
     setPhoneNumber("");
     setSelectedRoles([]);
+    setFormIds([]);
     onClose();
   };
 
@@ -257,6 +266,11 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
               </Popover>
             </div>
 
+            {canChooseForms && (
+              <div className="md:col-span-2">
+                <FormsPicker value={formIds} onChange={setFormIds} seesAll={seesAllForms} labelClass="text-sm font-medium text-golden-dark" />
+              </div>
+            )}
           </div>
         </div>
 

@@ -4,11 +4,11 @@
  *
  *   - Sector users manage users of their own sector only (see services/sectorScope.js).
  *   - A role can be given to a user only if it is global or belongs to the user's sector.
- *   - A sector user can only give roles whose permissions they hold themselves, so they can never
- *     hand out central permissions (sector:create, …) or the central_admin role.
- *   - A sector user cannot manage a user who holds permissions they don't have
- *     (e.g. a colleague the central admin gave sector:create).
- * Central users (root sector) may do all of it.
+ *   - Anyone can only give roles whose permissions they hold themselves, so only an administrator
+ *     can hand out the central_admin role.
+ *   - Nobody can manage a user who holds permissions they don't have.
+ * These two apply to everyone: every account of this system is in the root sector, so "central"
+ * says nothing about what a person may do. central_admin holds every permission and passes them.
  */
 const { Role, RolePermission, Permission } = require("../models");
 const { loadUserAuthContext } = require("./permissionService");
@@ -48,20 +48,15 @@ const assertAssignableRoles = async (req, roleIds, targetSectorId, transaction) 
   const foreign = roles.find((r) => r.sector_node_id && r.sector_node_id !== targetSectorId);
   if (foreign) throw httpError(400, `The role "${foreign.name}" belongs to another sector.`);
 
-  if (!req.scope.isCentral) {
-    const byRole = await permissionsOfRoles(ids, transaction);
-    const wanted = new Set([...byRole.values()].flatMap((s) => [...s]));
-    const missing = missingPermissions(req, wanted);
-    if (missing.length) {
-      throw httpError(403, `You can only give roles with permissions you have yourself. Missing: ${missing.join(", ")}.`);
-    }
-  }
+  const byRole = await permissionsOfRoles(ids, transaction);
+  const missing = missingPermissions(req, new Set([...byRole.values()].flatMap((s) => [...s])));
+  if (missing.length) throw httpError(403, `You can only give roles with permissions you have yourself. Missing: ${missing.join(", ")}.`);
   return roles;
 };
 
-/** Throw 403 if a sector user tries to manage someone with more permissions than they have. */
+/** Throw 403 if someone tries to manage a person with more permissions than they have. */
 const assertCanManageUser = async (req, targetUserId) => {
-  if (req.scope.isCentral || targetUserId === req.user.user_id) return;
+  if (targetUserId === req.user.user_id) return;
   const { permissions } = await loadUserAuthContext(targetUserId);
   if (missingPermissions(req, permissions).length) {
     throw httpError(403, "This user has permissions you don't have. Ask the central administrator to change this account.");

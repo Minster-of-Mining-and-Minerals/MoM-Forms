@@ -124,6 +124,22 @@ export interface FormDetail extends Omit<FormListItem, "published" | "draft"> {
   versions: FormVersionMeta[];
 }
 
+/** Someone in a form's People tab. */
+export interface FormPerson {
+  user_id: string;
+  full_name: string;
+  email: string;
+  is_active: boolean;
+  roles: string[];
+}
+export interface FormPeopleLists {
+  assigned: FormPerson[];
+  /** Their role sees every form */
+  see_all: FormPerson[];
+  /** Can still be added */
+  others: FormPerson[];
+}
+
 /** What the public form page gets. */
 export interface PublicForm {
   /** The 5-character ID in the public address (/f/<slug>) */

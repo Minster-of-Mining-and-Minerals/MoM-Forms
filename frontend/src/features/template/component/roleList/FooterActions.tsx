@@ -27,7 +27,7 @@ export const FooterActions: React.FC<FooterActionsProps> = ({
             type="button"
             variant="outline"
             className="min-w-[150px] text-primary text-base border-golden-dark10 bg-golden-metallic hover:bg-golden-dark30"
-            onClick={() => router.push("/role")}
+            onClick={() => router.push("/users/roles")}
             disabled={isLoading}
           >
             Cancel

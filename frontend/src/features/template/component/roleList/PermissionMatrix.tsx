@@ -164,7 +164,8 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
                   <div className="flex min-w-0 flex-1 basis-48 items-center space-x-2 sm:space-x-3">
                     <button
                       type="button"
-                      onClick={() => toggleResource(group.resource)}
+                      aria-expanded={isExpanded}
+                      aria-label={`Show the ${group.resource} permissions`}
                       className="p-1 hover:bg-gray-200 rounded"
                     >
                       {isExpanded ? (
@@ -265,7 +266,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
                               </div>
 
                               <span className="text-sm font-medium text-gray-700 capitalize">
-                                {permission.action.replace(/_/g, " ")}
+                                {group.resource === "forms" && permission.action === "all" ? "See all forms" : permission.action.replace(/_/g, " ")}
                               </span>
                             </label>
                           ))}

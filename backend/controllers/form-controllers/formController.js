@@ -5,12 +5,13 @@
  */
 const { Op } = require("sequelize");
 const { validate: isUuid } = require("uuid");
-const { sequelize, Form, FormVersion, Submission, SubmissionFile } = require("../../models");
+const { sequelize, Form, FormVersion, Submission, SubmissionFile, UserForm } = require("../../models");
 const storage = require("../../services/fileStorage");
 const { validateDefinition, summarizeDefinition, emptyDefinition, allFields } = require("../../utils/formDefinition");
 const { likeContains, escapeLike } = require("../../utils/search");
 const { freeShortId } = require("../../utils/shortId");
 const { windowState } = require("../../services/formWindow");
+const { allowedFormIds, assertFormAccess, seesAllForms } = require("../../services/formAccess");
 
 const fail = (res, status, message, extra) => res.status(status).json({ success: false, message, ...extra });
 const err = (status, message, extra) => Object.assign(new Error(message), { status, extra });
@@ -33,15 +34,17 @@ const versionMeta = (v) => Object.fromEntries(VERSION_META.map((k) => [k, v[k]])
 /** A new form's public address: a 5-character ID no form uses (nor used before). */
 const newSlug = () => freeShortId(async (id) => (await Form.count({ where: { [Op.or]: [{ slug: id }, { legacy_slug: id }] } })) > 0);
 
-const findForm = async (id, transaction) => {
+/** The form, if it exists and this person may work with it. */
+const findForm = async (req, id, transaction) => {
   if (!isUuid(id)) throw err(400, "Invalid form id.");
   const form = await Form.findByPk(id, { transaction });
   if (!form) throw err(404, "Form not found.");
+  await assertFormAccess(req, form.form_id, { transaction });
   return form;
 };
 
-const loadForm = async (id, transaction) => {
-  const form = await findForm(id, transaction);
+const loadForm = async (req, id, transaction) => {
+  const form = await findForm(req, id, transaction);
   const versions = await FormVersion.findAll({ where: { form_id: id }, order: [["version_number", "DESC"]], transaction });
   const published = versions.find((v) => v.status === "published") || null;
   const draft = versions.find((v) => v.status === "draft") || null;
@@ -61,6 +64,8 @@ const loadForm = async (id, transaction) => {
 const getForms = async (req, res) => {
   try {
     const conds = [];
+    const allowed = await allowedFormIds(req);
+    if (allowed) conds.push({ form_id: allowed });
     if (req.query.is_active === "true" || req.query.is_active === "false") conds.push({ is_active: req.query.is_active === "true" });
     if (req.query.search?.trim()) {
       const term = likeContains(req.query.search);
@@ -95,7 +100,7 @@ const getForms = async (req, res) => {
 
 const getFormById = async (req, res) => {
   try {
-    return res.status(200).json({ success: true, data: await loadForm(req.params.id) });
+    return res.status(200).json({ success: true, data: await loadForm(req, req.params.id) });
   } catch (error) {
     return handleError(res, error, "Failed to fetch the form.");
   }
@@ -104,7 +109,7 @@ const getFormById = async (req, res) => {
 const getFormVersion = async (req, res) => {
   try {
     if (!isUuid(req.params.versionId)) return fail(res, 400, "Invalid version id.");
-    const form = await findForm(req.params.id);
+    const form = await findForm(req, req.params.id);
     const version = await FormVersion.findOne({ where: { version_id: req.params.versionId, form_id: form.form_id } });
     if (!version) return fail(res, 404, "Version not found.");
     return res.status(200).json({ success: true, data: { ...version.toJSON(), summary: summarizeDefinition(version.definition) } });
@@ -155,8 +160,10 @@ const createForm = async (req, res) => {
       { form_id: form.form_id, version_number: 1, status: "draft", definition: emptyDefinition(), created_by: req.user.user_id },
       { transaction: t },
     );
+    // Whoever makes a form can work with it
+    if (!seesAllForms(req)) await UserForm.create({ user_id: req.user.user_id, form_id: form.form_id, assigned_by: req.user.user_id }, { transaction: t });
     await t.commit();
-    return res.status(201).json({ success: true, message: "Form created.", data: await loadForm(form.form_id) });
+    return res.status(201).json({ success: true, message: "Form created.", data: await loadForm(req, form.form_id) });
   } catch (error) {
     if (!t.finished) await t.rollback();
     return handleError(res, error, "Failed to create the form.");
@@ -165,7 +172,7 @@ const createForm = async (req, res) => {
 
 const updateForm = async (req, res) => {
   try {
-    const form = await findForm(req.params.id);
+    const form = await findForm(req, req.params.id);
     if (req.body.name !== undefined) {
       const clash = await nameClash(req.body.name, form.form_id);
       if (clash) return fail(res, 409, clash);
@@ -182,7 +189,7 @@ const updateForm = async (req, res) => {
       }
     }
     await form.update(changes);
-    return res.status(200).json({ success: true, message: "Form updated.", data: await loadForm(form.form_id) });
+    return res.status(200).json({ success: true, message: "Form updated.", data: await loadForm(req, form.form_id) });
   } catch (error) {
     return handleError(res, error, "Failed to update the form.");
   }
@@ -192,7 +199,7 @@ const updateForm = async (req, res) => {
 const deleteForm = async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const form = await findForm(req.params.id, t);
+    const form = await findForm(req, req.params.id, t);
     if (await Submission.count({ where: { form_id: form.form_id }, transaction: t })) throw err(409, "This form has responses, so it can't be deleted. Close or deactivate it instead.");
     // Uploads someone started but never sent
     const leftovers = await SubmissionFile.findAll({ where: { form_id: form.form_id, submission_id: null }, transaction: t });
@@ -211,7 +218,7 @@ const deleteForm = async (req, res) => {
 const createDraft = async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const form = await findForm(req.params.id, t);
+    const form = await findForm(req, req.params.id, t);
     const existing = await FormVersion.findOne({ where: { form_id: form.form_id, status: "draft" }, transaction: t });
     if (existing) throw err(409, "This form already has a draft. Continue editing it, or discard it first.");
     const published = await FormVersion.findOne({ where: { form_id: form.form_id, status: "published" }, transaction: t });
@@ -221,7 +228,7 @@ const createDraft = async (req, res) => {
       { transaction: t },
     );
     await t.commit();
-    return res.status(201).json({ success: true, message: `Draft version ${last + 1} started.`, data: await loadForm(form.form_id) });
+    return res.status(201).json({ success: true, message: `Draft version ${last + 1} started.`, data: await loadForm(req, form.form_id) });
   } catch (error) {
     if (!t.finished) await t.rollback();
     return handleError(res, error, "Failed to start a draft.");
@@ -231,13 +238,13 @@ const createDraft = async (req, res) => {
 /** Save the draft's questions (checked, but it may still be incomplete). */
 const saveDraft = async (req, res) => {
   try {
-    const form = await findForm(req.params.id);
+    const form = await findForm(req, req.params.id);
     const draft = await FormVersion.findOne({ where: { form_id: form.form_id, status: "draft" } });
     if (!draft) return fail(res, 409, "There is no draft to save. Start a new draft first.");
     const { value, errors } = validateDefinition(req.body.definition);
     if (errors.length) return fail(res, 400, "The form has problems that need fixing before it can be saved.", { errors });
     await draft.update({ definition: value, ...(req.body.change_note !== undefined && { change_note: req.body.change_note?.trim() || null }) });
-    return res.status(200).json({ success: true, message: "Draft saved.", data: await loadForm(form.form_id) });
+    return res.status(200).json({ success: true, message: "Draft saved.", data: await loadForm(req, form.form_id) });
   } catch (error) {
     return handleError(res, error, "Failed to save the draft.");
   }
@@ -245,13 +252,13 @@ const saveDraft = async (req, res) => {
 
 const discardDraft = async (req, res) => {
   try {
-    const form = await findForm(req.params.id);
+    const form = await findForm(req, req.params.id);
     const draft = await FormVersion.findOne({ where: { form_id: form.form_id, status: "draft" } });
     if (!draft) return fail(res, 404, "There is no draft.");
     const others = await FormVersion.count({ where: { form_id: form.form_id, status: { [Op.ne]: "draft" } } });
     if (!others) return fail(res, 400, "This is the form's only version. Edit it instead, or delete the form.");
     await draft.destroy();
-    return res.status(200).json({ success: true, message: "Draft discarded.", data: await loadForm(form.form_id) });
+    return res.status(200).json({ success: true, message: "Draft discarded.", data: await loadForm(req, form.form_id) });
   } catch (error) {
     return handleError(res, error, "Failed to discard the draft.");
   }
@@ -261,7 +268,7 @@ const discardDraft = async (req, res) => {
 const publishDraft = async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const form = await findForm(req.params.id, t);
+    const form = await findForm(req, req.params.id, t);
     const draft = await FormVersion.findOne({ where: { form_id: form.form_id, status: "draft" }, transaction: t });
     if (!draft) throw err(409, "There is no draft to publish.");
     const { value, errors } = validateDefinition(draft.definition, { forPublish: true });
@@ -283,7 +290,7 @@ const publishDraft = async (req, res) => {
       { transaction: t },
     );
     await t.commit();
-    return res.status(200).json({ success: true, message: `Version ${draft.version_number} published.`, data: await loadForm(form.form_id) });
+    return res.status(200).json({ success: true, message: `Version ${draft.version_number} published.`, data: await loadForm(req, form.form_id) });
   } catch (error) {
     if (!t.finished) await t.rollback();
     return handleError(res, error, "Failed to publish.");

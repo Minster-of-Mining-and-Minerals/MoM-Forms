@@ -3,7 +3,6 @@
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useBreadcrumbTitleEffect } from "@/hooks/useBreadcrumbTitleEffect";
-import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import { Info } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -51,9 +50,7 @@ export default function CreateRole() {
 
   const isLoading = isCreating || isUpdating;
 
-  // Sectors: a sector user only works with permissions they have, and can't change global roles
-  const { data: session } = useSession();
-  const isCentral = !!session?.user?.is_central;
+  // Only permissions the person has themselves can be given (the server refuses the others)
   const { permissions: myPermissions } = usePermissions();
   // A string, so the permission groups below aren't rebuilt (and the form reset) on every render
   const myPermissionsKey = myPermissions.join(",");
@@ -65,12 +62,11 @@ export default function CreateRole() {
   const resourceGroups = useMemo((): ResourceGroup[] => {
     if (!permissionsResponse) return [];
 
-    // Sector users: only permissions they have themselves (the server refuses the others)
     const mine = new Set(myPermissionsKey.split(","));
     const activePermissions = permissionsResponse.filter(
       (p: Permission) =>
         p.is_active === true &&
-        (isCentral || mine.has(`${p.resource.toUpperCase()}:${p.action.toUpperCase()}`))
+        mine.has(`${p.resource.toUpperCase()}:${p.action.toUpperCase()}`)
     );
 
     const grouped = activePermissions.reduce(
@@ -90,7 +86,7 @@ export default function CreateRole() {
       permissions: permissions as Permission[],
       selected: false,
     }));
-  }, [permissionsResponse, isCentral, myPermissionsKey]);
+  }, [permissionsResponse, myPermissionsKey]);
 
   // Initialize permission matrix
   useEffect(() => {
@@ -254,6 +250,11 @@ export default function CreateRole() {
       return;
     }
 
+    if (!description.trim()) {
+      toast.error("Description is required");
+      return;
+    }
+
     const selectedPermissionIds = getSelectedPermissions();
 
     if (selectedPermissionIds.length === 0) {
@@ -321,7 +322,7 @@ export default function CreateRole() {
             {readOnly && (
               <p className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
                 <Info className="h-5 w-5 shrink-0" />
-                You can see this role but not change it.
+                {role?.name === "central_admin" ? "The administrator role always has every permission, so it can't be changed." : "You can see this role but not change it."}
               </p>
             )}
 

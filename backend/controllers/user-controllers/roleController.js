@@ -50,7 +50,17 @@ const visibleWhere = (req) => {
 };
 
 /** Can this request change the role? Global: central only. Sector role: its sector (or central). */
-const canEdit = (req, role) => req.scope.isCentral || (role.sector_node_id && role.sector_node_id === req.scope.userSectorId);
+const inReach = (req, role) => req.scope.isCentral || (role.sector_node_id && role.sector_node_id === req.scope.userSectorId);
+
+/** The administrator role always has every permission: changing it could lock everyone out. */
+const isAdminRole = (role) => role.name === "central_admin" && !role.sector_node_id;
+
+/** Throw 403 if the role may not be changed: the administrator role, or one with permissions this person lacks. */
+const assertCanChange = async (req, role, transaction) => {
+  if (isAdminRole(role)) throw httpError(403, "The administrator role always has every permission and can't be changed.");
+  const held = (await permissionsOfRoles([role.role_id], transaction)).get(role.role_id) || [];
+  if (missingPermissions(req, held).length) throw httpError(403, "This role has permissions you don't have, so you can't change it.");
+};
 
 /** The role with flags for the UI: is_global, can_edit, can_assign. */
 const present = (req, role) => {
@@ -59,8 +69,8 @@ const present = (req, role) => {
   return {
     ...plain,
     is_global: !plain.sector_node_id,
-    can_edit: canEdit(req, plain),
-    can_assign: req.scope.isCentral || !missingPermissions(req, keys).length,
+    can_edit: Boolean(inReach(req, plain)) && !isAdminRole(plain) && !missingPermissions(req, keys).length,
+    can_assign: !missingPermissions(req, keys).length,
   };
 };
 
@@ -84,14 +94,12 @@ const parseIds = (value) => {
   return [...new Set(String(value).split(",").map((i) => i.trim()).filter(Boolean))];
 };
 
-/** Check the permissions exist and (for sector users) are all held by the user. */
+/** Check the permissions exist and are all held by the user. */
 const checkPermissions = async (req, ids, transaction) => {
   const perms = await Permission.findAll({ where: { permission_id: ids, is_active: true }, transaction });
   if (perms.length !== ids.length) throw httpError(400, "Some permissions are invalid for role");
-  if (!req.scope.isCentral) {
-    const missing = missingPermissions(req, perms.map((p) => `${p.resource}:${p.action}`));
-    if (missing.length) throw httpError(403, `You can only use permissions you have yourself. Missing: ${missing.join(", ")}.`);
-  }
+  const missing = missingPermissions(req, perms.map((p) => `${p.resource}:${p.action}`));
+  if (missing.length) throw httpError(403, `You can only use permissions you have yourself. Missing: ${missing.join(", ")}.`);
 };
 
 const setPermissions = async (roleId, ids, transaction) => {
@@ -192,10 +200,8 @@ const copyRole = async (req, res) => {
     if (!sectorId) throw httpError(400, "Choose the sector to copy the role into.");
 
     const permissions = [...((await permissionsOfRoles([source.role_id], t)).get(source.role_id) || [])];
-    if (!req.scope.isCentral) {
-      const missing = missingPermissions(req, permissions);
-      if (missing.length) throw httpError(403, `This role has permissions you don't have, so you can't copy it. Missing: ${missing.join(", ")}.`);
-    }
+    const missing = missingPermissions(req, permissions);
+    if (missing.length) throw httpError(403, `This role has permissions you don't have, so you can't copy it. Missing: ${missing.join(", ")}.`);
 
     const name = (req.body?.name || `${source.name} (copy)`).trim();
     await assertNameFree(name, sectorId, null, t);
@@ -225,7 +231,8 @@ const updateRole = async (req, res) => {
   const t = await sequelize.transaction();
   try {
     const role = await findVisibleRole(req, req.params.id, t);
-    if (!canEdit(req, role)) throw httpError(403, "Global roles can only be changed by the central administrator. Copy the role to change it for your sector.");
+    if (!inReach(req, role)) throw httpError(403, "Global roles can only be changed by the central administrator. Copy the role to change it for your sector.");
+    await assertCanChange(req, role, t);
 
     const { name, description } = req.body;
     if (name && name.trim() !== role.name) await assertNameFree(name, role.sector_node_id, role.role_id, t);
@@ -252,7 +259,8 @@ const deleteRole = async (req, res) => {
   const t = await sequelize.transaction();
   try {
     const role = await findVisibleRole(req, req.params.id, t);
-    if (!canEdit(req, role)) throw httpError(403, "Global roles can only be deleted by the central administrator.");
+    if (!inReach(req, role)) throw httpError(403, "Global roles can only be deleted by the central administrator.");
+    await assertCanChange(req, role, t);
     const inUse = await UserRoles.count({ where: { role_id: role.role_id, is_active: true }, transaction: t });
     if (inUse) throw httpError(400, "Cannot delete role. It is currently assigned to users.");
     await role.update({ is_active: false, deleted_at: new Date(), updated_at: new Date() }, { transaction: t });

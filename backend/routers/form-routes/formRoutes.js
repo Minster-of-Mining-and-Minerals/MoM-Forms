@@ -2,7 +2,8 @@
 const express = require("express");
 const Joi = require("joi");
 const c = require("../../controllers/form-controllers/formController");
-const { authorize } = require("../../middlewares/authMiddleware");
+const people = require("../../controllers/form-controllers/formPeopleController");
+const { authorize, checkPermission } = require("../../middlewares/authMiddleware");
 
 /**
  * /api/forms (admin)
@@ -16,6 +17,10 @@ const { authorize } = require("../../middlewares/authMiddleware");
  *   PUT    /:id/draft                save the draft { definition, change_note }
  *   DELETE /:id/draft                discard the draft
  *   POST   /:id/publish              publish the draft { change_note }
+ *   GET    /:id/people               who may work with the form
+ *   POST   /:id/people               give it to a person { user_id }
+ *   DELETE /:id/people/:userId       take it away from a person
+ * Everyone but those with forms:all works only with the forms assigned to them (services/formAccess.js).
  */
 const router = express.Router();
 
@@ -46,6 +51,7 @@ const updateFormSchema = Joi.object({ ...formFields, is_active: Joi.boolean() })
 // The definition itself is checked in detail by utils/formDefinition.js
 const saveDraftSchema = Joi.object({ definition: Joi.object().required().unknown(true), change_note: Joi.string().trim().max(2000).allow("", null) });
 const publishSchema = Joi.object({ change_note: Joi.string().trim().max(2000).allow("", null) });
+const personSchema = Joi.object({ user_id: Joi.string().guid().required().messages({ "any.required": "Choose a person." }) });
 
 router.get("/", authorize("forms", "read"), c.getForms);
 router.get("/:id", authorize("forms", "read"), c.getFormById);
@@ -57,5 +63,8 @@ router.post("/:id/draft", authorize("forms", "update"), c.createDraft);
 router.put("/:id/draft", authorize("forms", "update"), validate(saveDraftSchema), c.saveDraft);
 router.delete("/:id/draft", authorize("forms", "update"), c.discardDraft);
 router.post("/:id/publish", authorize("forms", "publish"), validate(publishSchema), c.publishDraft);
+router.get("/:id/people", authorize("forms", "read"), checkPermission("users", "read"), people.getPeople);
+router.post("/:id/people", authorize("forms", "read"), checkPermission("users", "update"), validate(personSchema), people.addPerson);
+router.delete("/:id/people/:userId", authorize("forms", "read"), checkPermission("users", "update"), people.removePerson);
 
 module.exports = router;

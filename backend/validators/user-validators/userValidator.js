@@ -47,6 +47,8 @@ const createUserSchema = Joi.object({
       "array.base": "Role ID must be an array of UUIDs.",
     }),
 
+  // Forms the person may work with
+  form_ids: Joi.array().items(Joi.string().guid()).max(1000).optional().messages({ "string.guid": "Each form ID must be a valid UUID." }),
 });
 
 // =================== Update User Schema ===================
@@ -74,6 +76,8 @@ const updateUserSchema = Joi.object({
     .messages({
       "string.guid": "Each role ID must be a valid UUID.",
     }),
+  // Forms the person may work with
+  form_ids: Joi.array().items(Joi.string().guid()).max(1000).optional().messages({ "string.guid": "Each form ID must be a valid UUID." }),
   is_active: Joi.boolean().optional(),
 });
 

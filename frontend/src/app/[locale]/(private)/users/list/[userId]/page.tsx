@@ -138,6 +138,13 @@ const UserViewPage = () => {
                                 </p>
                             </div>
 
+                            <div>
+                                <p className="text-gray-500">Forms</p>
+                                <p className="break-words font-medium">
+                                    {user?.sees_all_forms ? "All forms" : user?.forms?.length ? user.forms.map((f) => f.name).join(", ") : "None assigned"}
+                                </p>
+                            </div>
+
 
                             <div>
                                 <p className="text-gray-500">Created At</p>

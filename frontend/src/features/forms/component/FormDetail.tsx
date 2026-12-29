@@ -24,12 +24,13 @@ import { FormDetail as FormDetailType, FormSettings, VERSION_STATUS_LABEL } from
 import { copyText } from "@/utils/copyText";
 import { formatDate, formatDateTime } from "@/utils/date";
 import { FormEditor } from "./FormEditor";
+import { FormPeople } from "./FormPeople";
 import { FormRenderer } from "./FormRenderer";
 import { textareaClass } from "./FormEditorParts";
 import { stripText } from "./formsListLogic";
 import { Language } from "./formLogic";
 
-type Tab = "settings" | "questions" | "versions";
+type Tab = "settings" | "questions" | "versions" | "people";
 
 /** "2026-12-24T05:30:00Z" → "2026-12-24T08:30" (the box shows Ethiopia time) */
 const toLocalInput = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 3 * 3600e3).toISOString().slice(0, 16) : "");
@@ -43,6 +44,8 @@ export default function FormDetail() {
   const canEdit = check({ allPermissions: ["FORMS:UPDATE"] });
   const canPublish = check({ allPermissions: ["FORMS:PUBLISH"] });
   const canDelete = check({ allPermissions: ["FORMS:DELETE"] });
+  const canSeePeople = check({ allPermissions: ["USERS:READ"] });
+  const canEditPeople = check({ allPermissions: ["USERS:UPDATE"] });
   const canSeeResponses = check({ allPermissions: ["SUBMISSIONS:READ"] });
 
   const { data: form, isLoading, isError } = useGetFormByIdQuery(formId, { skip: !formId });
@@ -106,6 +109,7 @@ export default function FormDetail() {
     { key: "settings", label: "Settings" },
     { key: "questions", label: "Questions" },
     { key: "versions", label: `Versions (${form.versions.length})` },
+    ...(canSeePeople ? [{ key: "people" as const, label: "People" }] : []),
   ];
 
   return (
@@ -160,14 +164,14 @@ export default function FormDetail() {
       </header>
 
       {/* ---------- tabs ---------- */}
-      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-300">
+      <div role="tablist" className="flex overflow-x-auto border-b border-slate-300">
         {tabs.map((t) => (
           <button
             key={t.key}
             role="tab"
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`shrink-0 border-b-[3px] px-4 py-2.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${tab === t.key ? "border-primary text-primary" : "border-transparent text-slate-600 hover:text-slate-900"}`}
+            className={`shrink-0 border-b-[3px] px-2 py-2.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-5 sm:text-base ${tab === t.key ? "border-primary text-primary" : "border-transparent text-slate-600 hover:text-slate-900"}`}
           >
             {t.label}
           </button>
@@ -215,6 +219,8 @@ export default function FormDetail() {
       }} discarding={discarding} />}
 
       {tab === "versions" && <VersionsTab form={form} />}
+
+      {tab === "people" && canSeePeople && <FormPeople formId={form.form_id} formName={form.name} canEdit={canEditPeople} />}
     </div>
   );
 }

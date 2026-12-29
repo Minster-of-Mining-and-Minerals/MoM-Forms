@@ -1,5 +1,5 @@
 import { baseApi } from "../baseApi";
-import { FormDefinition, FormDetail, FormListItem, FormSettings, FormVersionFull } from "../types/form";
+import { FormDefinition, FormDetail, FormListItem, FormPeopleLists, FormSettings, FormVersionFull } from "../types/form";
 
 const formTags = (id: string) => [{ type: "Form" as const, id }, "Form" as const];
 
@@ -65,6 +65,21 @@ export const formApi = baseApi.injectEndpoints({
       transformResponse: (response: any): FormDetail => response.data,
       invalidatesTags: (_r, _e, { id }) => formTags(id),
     }),
+
+    /** Who may work with a form (also changed in the user windows, hence the User tag). */
+    getFormPeople: builder.query<FormPeopleLists, string>({
+      query: (id) => `/forms/${id}/people`,
+      transformResponse: (response: any): FormPeopleLists => response.data,
+      providesTags: ["User"],
+    }),
+    addFormPerson: builder.mutation<unknown, { formId: string; userId: string }>({
+      query: ({ formId, userId }) => ({ url: `/forms/${formId}/people`, method: "POST", body: { user_id: userId } }),
+      invalidatesTags: ["User"],
+    }),
+    removeFormPerson: builder.mutation<unknown, { formId: string; userId: string }>({
+      query: ({ formId, userId }) => ({ url: `/forms/${formId}/people/${userId}`, method: "DELETE" }),
+      invalidatesTags: ["User"],
+    }),
   }),
 });
 
@@ -79,4 +94,7 @@ export const {
   useSaveDraftMutation,
   useDiscardDraftMutation,
   usePublishDraftMutation,
+  useGetFormPeopleQuery,
+  useAddFormPersonMutation,
+  useRemoveFormPersonMutation,
 } = formApi;

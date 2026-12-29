@@ -31,9 +31,10 @@ export default function ResponsesList() {
   const router = useRouter();
   const pathname = usePathname();
   const { check } = usePermissions();
+  const seesAll = check({ allPermissions: ["FORMS:ALL"] });
   const canExport = check({ allPermissions: ["SUBMISSIONS:EXPORT"] });
 
-  const { data: forms, isLoading: formsLoading } = useGetFormsQuery();
+  const { data: forms, isLoading: formsLoading, isFetching: formsFetching } = useGetFormsQuery(undefined, { refetchOnMountOrArgChange: true });
   // Default: the form with the most responses
   const busiest = forms?.length ? [...forms].sort((x, y) => (y.submission_count ?? 0) - (x.submission_count ?? 0))[0].form_id : "";
   const formId = params.get("form") || busiest;
@@ -123,10 +124,24 @@ export default function ResponsesList() {
   };
 
   if (formsLoading) return <Loading01 />;
+  // An address to a form that was removed from this person, or deleted
+  if (forms?.length && !formsFetching && !forms.some((f) => f.form_id === formId)) {
+    return (
+      <div className="rounded-xl border border-dashed p-10 text-center text-slate-600">
+        This form was not found, or it is not assigned to you. <Link href="/responses" className="font-medium text-primary underline">See your forms</Link>
+      </div>
+    );
+  }
   if (!forms?.length) {
     return (
       <div className="rounded-xl border border-dashed p-10 text-center text-slate-600">
-        No forms yet. <Link href="/forms" className="font-medium text-primary underline">Create a form</Link> first.
+        {seesAll ? (
+          <>
+            No forms yet. <Link href="/forms" className="font-medium text-primary underline">Create a form</Link> first.
+          </>
+        ) : (
+          "No form is assigned to you yet. Ask your administrator."
+        )}
       </div>
     );
   }

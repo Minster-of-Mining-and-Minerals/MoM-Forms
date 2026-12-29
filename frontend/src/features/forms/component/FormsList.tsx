@@ -21,6 +21,7 @@ export default function FormsList() {
   const router = useRouter();
   const { check } = usePermissions();
   const canCreate = check({ allPermissions: ["FORMS:CREATE"] });
+  const seesAll = check({ allPermissions: ["FORMS:ALL"] });
   const { data: forms = [], isLoading, isError } = useGetFormsQuery(undefined, { refetchOnMountOrArgChange: true });
   const [creating, setCreating] = useState(false);
 
@@ -40,7 +41,7 @@ export default function FormsList() {
       {isError ? (
         <p className="py-10 text-center text-red-600">Could not load the forms. Reload the page to try again.</p>
       ) : forms.length === 0 ? (
-        <p className="py-10 text-center text-slate-600">No forms yet.{canCreate && " Start with “New form”."}</p>
+        <p className="py-10 text-center text-slate-600">{seesAll ? "No forms yet." : "No form is assigned to you yet. Ask your administrator."}{canCreate && (seesAll ? " Start with “New form”." : " You can also start your own with “New form”.")}</p>
       ) : (
         <ul className="space-y-3">
           {orderForms(forms).map((f) => (
