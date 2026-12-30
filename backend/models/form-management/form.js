@@ -31,6 +31,8 @@ module.exports = (sequelize, DataTypes) => {
       closes_at: { type: DataTypes.DATE, allowNull: true },
       // The public page counts down to opens_at or closes_at
       show_countdown: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      // Days after closes_at that the link says "This form is closed" before "not found"; 0 = at once
+      closed_page_days: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
       // The question whose answer may be used only once (e.g. "phone"); null = no duplicate check
       unique_field_key: { type: DataTypes.STRING(60), allowNull: true },
       success_message: { type: DataTypes.TEXT, allowNull: true },

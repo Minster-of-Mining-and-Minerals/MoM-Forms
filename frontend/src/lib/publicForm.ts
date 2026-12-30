@@ -7,7 +7,7 @@ const API = process.env.BACKEND_INTERNAL_URL || "http://localhost:4000";
 
 /**
  * A form for its public page, read on the server so that a closed or unknown form is a real 404.
- * "not_found": closed, switched off, not published or no such form. null: the API did not answer.
+ * "not_found": closed (and the days of the closed page are over), switched off, not published or no such form. null: the API did not answer.
  */
 export const getPublicForm = cache(async (id: string): Promise<PublicForm | "not_found" | null> => {
   try {

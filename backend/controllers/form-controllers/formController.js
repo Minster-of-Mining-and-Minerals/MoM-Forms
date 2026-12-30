@@ -137,6 +137,7 @@ const settingsFrom = (body, current = {}) => {
   if (body.is_active !== undefined) out.is_active = body.is_active;
   if (body.accepting !== undefined) out.accepting = body.accepting;
   if (body.show_countdown !== undefined) out.show_countdown = body.show_countdown;
+  if (body.closed_page_days !== undefined) out.closed_page_days = body.closed_page_days;
   if (body.opens_at !== undefined) out.opens_at = body.opens_at || null;
   if (body.closes_at !== undefined) out.closes_at = body.closes_at || null;
   if (body.unique_field_key !== undefined) out.unique_field_key = body.unique_field_key || null;

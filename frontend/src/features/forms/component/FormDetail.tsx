@@ -27,7 +27,7 @@ import { FormEditor } from "./FormEditor";
 import { FormPeople } from "./FormPeople";
 import { FormRenderer } from "./FormRenderer";
 import { textareaClass } from "./FormEditorParts";
-import { stripText } from "./formsListLogic";
+import { closedPageEnds, stripText } from "./formsListLogic";
 import { Language } from "./formLogic";
 
 type Tab = "settings" | "questions" | "versions" | "people";
@@ -184,7 +184,7 @@ export default function FormDetail() {
             <Settings form={form} canEdit={canEdit} save={(data) => updateForm({ id: form.form_id, data }).unwrap()} saving={saving} />
           </div>
           <aside className="space-y-4">
-            <PublicLink url={publicUrl} slug={form.slug} published={!!form.published} closed={["closed", "ended", "inactive"].includes(form.state)} />
+            <PublicLink url={publicUrl} slug={form.slug} published={!!form.published} closed={closedNote(form)} />
             {canEdit && (
               <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
                 <h2 className="font-semibold text-primary">Form status</h2>
@@ -228,6 +228,15 @@ export default function FormDetail() {
 const goldButton = "bg-golden-bright font-semibold text-primary hover:bg-golden-bright/90";
 const lineButton = "border border-white/50 bg-transparent text-white hover:bg-white/10 hover:text-white";
 
+/** What the link of a closed form shows now. */
+function closedNote(form: FormDetailType): string | null {
+  if (!["closed", "ended", "inactive"].includes(form.state)) return null;
+  const ends = form.state === "ended" ? closedPageEnds(form.closes_at, form.closed_page_days) : null;
+  return ends && ends > Date.now()
+    ? `The form is closed: the link shows “This form is closed” until ${formatDateTime(new Date(ends).toISOString())}, then “page not found”.`
+    : "The form is closed: the link shows “page not found”.";
+}
+
 /** The small line under the form's name: its dates, then its version. */
 function headerLine(form: FormDetailType): string {
   const parts: string[] = [];
@@ -251,6 +260,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
       opens_at: toLocalInput(form.opens_at),
       closes_at: toLocalInput(form.closes_at),
       show_countdown: form.show_countdown,
+      closed_page_days: String(form.closed_page_days),
       unique_field_key: form.unique_field_key ?? "",
       success_message: form.success_message ?? "",
       success_message_am: form.success_message_am ?? "",
@@ -263,6 +273,11 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
   const set = (k: TextKey, value: string) => setV((cur) => ({ ...cur, [k]: value }));
   const changed = JSON.stringify(v) !== JSON.stringify(initial);
 
+  const closedDays = /^\d{1,3}$/.test(v.closed_page_days.trim()) ? Number(v.closed_page_days) : NaN;
+  const daysOk = closedDays >= 0 && closedDays <= 365;
+  const closesIso = fromLocalInput(v.closes_at);
+  const pageEnds = daysOk ? closedPageEnds(closesIso, closedDays) : null;
+
   // Questions that can be the "one response per …" rule
   const def = (form.published ?? form.draft)?.definition;
   const uniqueChoices = (def?.sections ?? []).flatMap((s) => s.fields).filter((f) => ["phone", "email", "text"].includes(f.type));
@@ -270,6 +285,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
   const submit = async () => {
     if (v.name.trim().length < 3) return toast.error("Give the form a name.");
     if (v.opens_at && v.closes_at && v.closes_at <= v.opens_at) return toast.error("The closing time must be after the opening time.");
+    if (!daysOk) return toast.error("Enter the days to show “This form is closed”, from 0 to 365.");
     try {
       await save({
         name: v.name.trim(),
@@ -280,6 +296,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
         opens_at: fromLocalInput(v.opens_at),
         closes_at: fromLocalInput(v.closes_at),
         show_countdown: v.show_countdown,
+        closed_page_days: closedDays,
         unique_field_key: v.unique_field_key || null,
         success_message: v.success_message.trim() || null,
         success_message_am: v.success_message_am.trim() || null,
@@ -315,7 +332,44 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
             <Input id="fs-closes" type="datetime-local" value={v.closes_at} onChange={(e) => set("closes_at", e.target.value)} disabled={!canEdit} />
           </div>
         </div>
-        <p className="text-xs text-slate-500">Leave a box empty for no limit. Before opening the page says when it opens; after closing the link shows “page not found”.</p>
+        <p className="text-xs text-slate-500">Leave a box empty for no limit. Before opening, the page says when it opens.</p>
+        <div className="space-y-2">
+          <Label htmlFor="fs-closed-days">After closing, show “This form is closed” for</Label>
+          <div className="flex items-center gap-2.5">
+            <Input
+              id="fs-closed-days"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={365}
+              value={v.closed_page_days}
+              onChange={(e) => set("closed_page_days", e.target.value)}
+              disabled={!canEdit}
+              aria-describedby="fs-closed-days-note"
+              aria-invalid={!daysOk}
+              className="w-24"
+            />
+            <span className="text-sm">{closedDays === 1 ? "day" : "days"}</span>
+          </div>
+          {closesIso && pageEnds ? (
+            <ol className="grid gap-3 pt-1 text-sm sm:auto-cols-fr sm:grid-flow-col">
+              <li className="border-t-4 border-primary pt-1.5">
+                <strong className="block">Form open</strong>until {formatDateTime(closesIso)}
+              </li>
+              {closedDays > 0 && (
+                <li className="border-t-4 border-golden-bright pt-1.5">
+                  <strong className="block">“This form is closed”</strong>until {formatDateTime(new Date(pageEnds).toISOString())}
+                </li>
+              )}
+              <li className="border-t-4 border-slate-400 pt-1.5">
+                <strong className="block">Page not found</strong>after that
+              </li>
+            </ol>
+          ) : null}
+          <p id="fs-closed-days-note" className={`text-xs ${!daysOk || (closedDays > 0 && !closesIso) ? "font-medium text-amber-800" : "text-slate-500"}`}>
+            {!daysOk ? "Enter a number from 0 to 365." : closedDays > 0 && !closesIso ? "Set a closing time above, or the form never closes by itself." : "0 days: “page not found” as soon as the form closes. “Close now” always shows “page not found” at once."}
+          </p>
+        </div>
         <div className="flex items-start gap-3">
           <button
             type="button"
@@ -375,7 +429,7 @@ function Settings({ form, canEdit, save, saving }: { form: FormDetailType; canEd
 }
 
 /* =================== the public link and its QR code =================== */
-function PublicLink({ url, slug, published, closed }: { url: string; slug: string; published: boolean; closed: boolean }) {
+function PublicLink({ url, slug, published, closed }: { url: string; slug: string; published: boolean; closed: string | null }) {
   const downloadQr = () => {
     const canvas = document.getElementById("form-qr") as HTMLCanvasElement | null;
     if (!canvas) return;
@@ -387,7 +441,7 @@ function PublicLink({ url, slug, published, closed }: { url: string; slug: strin
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
       <h2 className="font-semibold text-primary">Public link</h2>
-      {closed && <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">The form is closed: the link shows “page not found”.</p>}
+      {closed && <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">{closed}</p>}
       {!published && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Publish the questions first; until then the link shows “not found”.</p>}
       <div className="flex flex-col items-center gap-3 text-center">
         <QRCodeCanvas id="form-qr" value={url} size={176} marginSize={1} />

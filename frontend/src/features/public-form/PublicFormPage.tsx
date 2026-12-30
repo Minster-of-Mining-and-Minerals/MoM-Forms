@@ -12,7 +12,7 @@ import { clockOffset } from "./countdownTime";
 import { CountdownBox, CountdownLine, useReached } from "./Countdown";
 
 /**
- * The public form page: /f/<id>. No account. The server page loads the form first (and answers 404 when it is closed). Answers are kept in this browser
+ * The public form page: /f/<id>. No account. The server page loads the form first (and answers 404 when it has no page any more). Answers are kept in this browser
  * (localStorage) until they are sent, so a reload or a lost connection doesn't lose them.
  */
 
@@ -24,6 +24,10 @@ const T = {
   notOpen: { en: "This form has not opened yet.", am: "ቅጹ ገና አልተከፈተም።" },
   opensAt: { en: "It opens on", am: "የሚከፈተው" },
   closed: { en: "This form has closed. Your answers were not sent.", am: "ቅጹ ተዘግቷል። መልሶችዎ አልተላኩም።" },
+  closedTitle: { en: "This form is closed", am: "ይህ ቅጽ ተዘግቷል" },
+  closedOn: { en: "It closed on", am: "የተዘጋው" },
+  received: { en: "If you sent your response before then, we received it.", am: "ከመዘጋቱ በፊት ምላሽዎን ከላኩ ደርሶናል።" },
+  notSent: { en: "Your answers were not sent.", am: "መልሶችዎ አልተላኩም።" },
   closesAt: { en: "This form closes on", am: "ቅጹ የሚዘጋው" },
   required: { en: "Questions marked * are required.", am: "* ምልክት ያላቸው ጥያቄዎች ግዴታ ናቸው።" },
   send: { en: "Send", am: "ላክ" },
@@ -87,6 +91,11 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
   // Server clock minus this device's clock, so a wrong clock here doesn't change the countdown
   const [offset, setOffset] = useState(() => (initial ? Date.parse(initial.server_time) - Date.now() : 0));
   const website = useRef<HTMLInputElement>(null);
+  // Whether the form was open on this page (see the closed page)
+  const [sawOpen, setSawOpen] = useState(false);
+  useEffect(() => {
+    if (form?.state === "open") setSawOpen(true);
+  }, [form?.state]);
 
   // Language: remembered on this device
   useEffect(() => {
@@ -286,7 +295,11 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
         scrollToFirst(Object.keys(map));
       }
       setMessage((language === "am" && body.message_am) || body.message || say("network"));
-      if (body.state) setForm((f) => (f ? { ...f, state: body.state, definition: null } : f));
+      if (body.state) {
+        // Closed meanwhile: the closing time this page knew may have been changed, so read it again
+        setForm((f) => (f ? { ...f, state: body.state, definition: null, closes_at: null } : f));
+        refresh();
+      }
     } catch {
       setMessage(say("network"));
     } finally {
@@ -295,8 +308,8 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
   };
 
   /* ---------------- layout ---------------- */
-  const header = (
-    <header className="sticky top-0 z-30 border-b border-white/10 bg-primary text-white">
+  const bar = (look: string) => (
+    <header className={`text-white ${look}`}>
       <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-2.5">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo-only.png" alt="" width={36} height={36} className="h-9 w-9 shrink-0 rounded-full bg-white object-contain p-0.5" />
@@ -326,7 +339,7 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
 
   const shell = (body: React.ReactNode) => (
     <div className="min-h-screen bg-slate-100 font-sans text-slate-900">
-      {header}
+      {bar("sticky top-0 z-30 border-b border-white/10 bg-primary")}
       <main className="mx-auto max-w-2xl px-3 py-5 sm:px-4 sm:py-8">{body}</main>
     </div>
   );
@@ -342,6 +355,31 @@ export default function PublicFormPage({ slug, initial }: { slug: string; initia
       </div>,
     );
   }
+  // After the closing time, for the days the admin chose (then the link is "page not found"); same background as that page
+  if (form?.state === "ended" && !done) {
+    // Someone still filling in the form when it closed
+    const unsent = sawOpen && Object.keys(stored?.answers ?? {}).length > 0;
+    return (
+      <div className="flex min-h-screen flex-col bg-primary bg-[url('/images/hero-bg-contours.svg')] bg-cover bg-center font-sans text-white">
+        {bar("")}
+        <main lang={language} className="flex flex-1 flex-col items-center justify-center px-6 pb-16 pt-6 text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-only.png" alt="" width={112} height={112} className="h-28 w-28 object-contain" />
+          <h1 className="mt-7 text-4xl font-bold leading-tight sm:text-6xl">{say("closedTitle")}</h1>
+          <p className="mt-3.5 max-w-2xl break-words text-xl font-semibold leading-snug text-golden-bright sm:text-2xl">{pickText(form.name, form.name_am, language)}</p>
+          {form.closes_at && (
+            <p className="mt-4 text-lg text-slate-100">
+              {say("closedOn")} <strong className="text-white">{formatDateTime(form.closes_at)}</strong>
+            </p>
+          )}
+          <p role={unsent ? "alert" : undefined} className={`mt-2.5 max-w-md leading-relaxed ${unsent ? "font-semibold text-white" : "text-slate-200"}`}>
+            {say(unsent ? "notSent" : "received")}
+          </p>
+        </main>
+      </div>
+    );
+  }
+
   if (!form || !stored) {
     return shell(
       <p className="flex items-center justify-center gap-2 py-16 text-slate-500">

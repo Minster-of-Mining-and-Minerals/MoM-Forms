@@ -98,6 +98,8 @@ export interface FormSettings {
   description_am: string | null;
   is_active: boolean;
   accepting: boolean;
+  /** Days after closing that the link says "This form is closed" before "page not found" */
+  closed_page_days: number;
   /** The public page counts down to the opening or closing time */
   show_countdown: boolean;
   opens_at: string | null;

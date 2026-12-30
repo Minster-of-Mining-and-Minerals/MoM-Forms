@@ -14,7 +14,7 @@ const { allFields, questionText, maxFilesOf } = require("../../utils/formDefinit
 const { checkAnswers, uniqueValueOf, visibleStructure } = require("../../utils/formAnswers");
 const { detectFile } = require("../../utils/fileContent");
 const storage = require("../../services/fileStorage");
-const { windowState, isPublicState } = require("../../services/formWindow");
+const { windowState, hasPublicPage } = require("../../services/formWindow");
 
 const MIN_FILL_SECONDS = Math.max(0, Number(process.env.MIN_FILL_SECONDS ?? 5));
 const MAX_FILES_PER_UPLOAD_TOKEN = 30;
@@ -47,7 +47,7 @@ const loadPublic = async (param, transaction) => {
   return { form, version, state: windowState(form, true) };
 };
 
-/** Someone who had the page open when the form closed is told so (a new visit gets "not found"). */
+/** Someone who had the page open when the form closed is told so (a new visit gets the closed page or "not found"). */
 const assertOpen = (state) => {
   if (state === "open") return;
   const m = STATE_MESSAGES[state] || STATE_MESSAGES.closed;
@@ -58,7 +58,7 @@ const assertOpen = (state) => {
 const getPublicForm = async (req, res) => {
   try {
     const { form, version, state } = await loadPublic(req.params.slug);
-    if (!isPublicState(state)) return fail(res, 404, "Form not found.");
+    if (!hasPublicPage(form, state)) return fail(res, 404, "Form not found.");
     const open = state === "open";
     res.set("Cache-Control", "no-store");
     return res.status(200).json({
@@ -195,13 +195,13 @@ const submit = async (req, res) => {
     const clientKey = TOKEN.test(body.client_key || "") ? body.client_key : null;
 
     const { form, version, state } = await loadPublic(req.params.slug);
-    assertOpen(state);
 
-    // A second tap on "Send" returns the first response
+    // A second tap on "Send" returns the first response, also when the form has closed since
     if (clientKey) {
       const again = await Submission.findOne({ where: { form_id: form.form_id, client_key: clientKey } });
       if (again) return res.status(200).json({ success: true, data: successData(form, again) });
     }
+    assertOpen(state);
 
     const def = version.definition;
     if (body.version_id && body.version_id !== version.version_id) {

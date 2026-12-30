@@ -26,6 +26,9 @@ export const orderForms = <T extends Dated>(forms: T[]): T[] =>
 /** Calendar days (Ethiopia time) from now to a moment: 0 = today. */
 export const daysUntil = (iso: string, now = new Date()) => Math.round((Date.parse(localDay(iso)) - Date.parse(localDay(now.toISOString()))) / 86400e3);
 
+/** When the link stops saying "This form is closed" and shows "page not found" (ms), or null without a closing time. */
+export const closedPageEnds = (closesAt: string | null, days: number) => (closesAt ? Date.parse(closesAt) + days * 86400e3 : null);
+
 /** The coloured strip at the start of a row: a big word or number and a small line. */
 export function stripText(f: Dated, now = new Date()): { big: string; small: string; number?: boolean } {
   switch (f.state) {

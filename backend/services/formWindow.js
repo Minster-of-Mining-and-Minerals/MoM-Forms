@@ -17,7 +17,13 @@ const windowState = (form, hasPublished, now = new Date()) => {
   return "open";
 };
 
-/** Forms in any other state have no public page: it answers "not found". */
-const isPublicState = (state) => state === "open" || state === "not_open_yet";
+/**
+ * Whether the form's link shows a page. After closes_at it says "This form is closed" for
+ * closed_page_days days. In every other state it answers "not found".
+ */
+const hasPublicPage = (form, state, now = new Date()) => {
+  if (state === "open" || state === "not_open_yet") return true;
+  return state === "ended" && now.getTime() < new Date(form.closes_at).getTime() + (form.closed_page_days || 0) * 86400e3;
+};
 
-module.exports = { windowState, isPublicState };
+module.exports = { windowState, hasPublicPage };

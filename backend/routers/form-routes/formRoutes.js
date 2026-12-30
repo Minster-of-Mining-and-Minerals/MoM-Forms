@@ -11,7 +11,7 @@ const { authorize, checkPermission } = require("../../middlewares/authMiddleware
  *   GET    /:id                      form, version list, current and draft definitions
  *   GET    /:id/versions/:versionId  one version with its definition
  *   POST   /                         new form (empty draft v1)
- *   PUT    /:id                      name, texts, dates, countdown, accepting, duplicate rule, is_active
+ *   PUT    /:id                      name, texts, dates, countdown, days of the closed page, accepting, duplicate rule, is_active
  *   DELETE /:id                      delete a form with no responses
  *   POST   /:id/draft                start a draft from the current version
  *   PUT    /:id/draft                save the draft { definition, change_note }
@@ -44,6 +44,7 @@ const formFields = {
   closes_at: Joi.date().iso().allow(null),
   accepting: Joi.boolean(),
   show_countdown: Joi.boolean(),
+  closed_page_days: Joi.number().integer().min(0).max(365).messages({ "number.base": "Enter the number of days, 0 to 365.", "number.integer": "Enter whole days.", "number.min": "Enter 0 to 365 days.", "number.max": "Enter 0 to 365 days." }),
   unique_field_key: Joi.string().pattern(/^[a-z][a-z0-9_]{0,59}$/).allow("", null),
 };
 const createFormSchema = Joi.object({ ...formFields, name: formFields.name.required().messages({ "any.required": "Form name is required." }) });
