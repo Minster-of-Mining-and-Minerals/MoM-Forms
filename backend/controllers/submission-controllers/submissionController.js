@@ -9,6 +9,7 @@ const { validate: isUuid } = require("uuid");
 const { sequelize, Form, FormVersion, Submission, SubmissionFile } = require("../../models");
 const { allFields, questionText } = require("../../utils/formDefinition");
 const { respondentName } = require("../../utils/respondentName");
+const { responseLink } = require("../../utils/responseLink");
 const { likeContains } = require("../../utils/search");
 const { direction } = require("../../utils/sortOrder");
 const { servedType } = require("../../utils/fileContent");
@@ -259,14 +260,15 @@ const exportSubmissions = async (req, res) => {
     ws.columns = [
       { header: "No.", key: "_n", width: 6 },
       { header: "Reference", key: "_ref", width: 14 },
+      { header: "Response details", key: "_open", width: 18 },
       { header: "Submitted (Ethiopia time)", key: "_at", width: 20 },
       ...shown.map((f) => ({ header: questionText(f), key: f.key, width: Math.min(45, Math.max(14, questionText(f).length + 2)) })),
       { header: "Language", key: "_lang", width: 10 },
     ];
     rows.forEach((s, i) => {
-      const row = { _n: i + 1, _ref: s.reference_no, _at: fmtTime(s.submitted_at), _lang: s.language === "am" ? "Amharic" : "English" };
+      const row = { _n: i + 1, _ref: s.reference_no, _open: responseLink(s.submission_id), _at: fmtTime(s.submitted_at), _lang: s.language === "am" ? "Amharic" : "English" };
       for (const f of shown) row[f.key] = cellOf(f, s.answers?.[f.key], s.files || []);
-      ws.addRow(row);
+      ws.addRow(row).getCell("_open").font = { color: { argb: "FF0563C1" }, underline: true };
     });
     const head = ws.getRow(1);
     head.font = { bold: true, color: { argb: "FFFFFFFF" } };
